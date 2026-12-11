@@ -79,6 +79,34 @@ export function portalDeConsulta(nota: Pick<FiscalNote, "model" | "uf_code">) {
   return `https://www.google.com/search?q=${encodeURIComponent(`consulta NFC-e SEFAZ ${uf} chave de acesso`)}`;
 }
 
+/**
+ * Copia o texto para a area de transferencia.
+ * @returns true se copiou.
+ */
+export async function copiarTexto(texto: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(texto);
+    return true;
+  } catch {
+    // A API moderna falha em navegador antigo e em alguns WebViews de app, e o caminho antigo
+    // por selecao ainda funciona neles
+    const campo = document.createElement("textarea");
+    campo.value = texto;
+    campo.setAttribute("readonly", "");
+    campo.style.position = "fixed";
+    campo.style.opacity = "0";
+    document.body.appendChild(campo);
+    campo.select();
+    try {
+      return document.execCommand("copy");
+    } catch {
+      return false;
+    } finally {
+      campo.remove();
+    }
+  }
+}
+
 /** Itens vendidos a peso, em que a quantidade e fracionada e o preco e por quilo ou litro */
 export function vendidoAPeso(unidade: string | null | undefined) {
   return !!unidade && /^(kg|g|l|lt|ml)$/i.test(unidade.trim());

@@ -7,6 +7,7 @@ import { gerarPdfDoCupom, montarCupom, nomeDoPdf } from "@/lib/danfe";
 import {
   baixarArquivo,
   baixarHtml,
+  copiarTexto,
   erroDaNotaInformada,
   formatarChave,
   formatarCnpj,
@@ -321,10 +322,13 @@ function NotaFiscalDialog({
                 {nota.authorization_protocol ? <Linha rotulo="Protocolo" valor={nota.authorization_protocol} /> : null}
               </dl>
               {nota.access_key ? (
-                <>
-                  <p className="mt-3 text-xs text-muted">Chave de acesso</p>
-                  <p className="font-mono text-xs tracking-tight text-ink">{formatarChave(nota.access_key)}</p>
-                </>
+                <div className="mt-3 flex items-end justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="text-xs text-muted">Chave de acesso</p>
+                    <p className="font-mono text-xs tracking-tight text-ink">{formatarChave(nota.access_key)}</p>
+                  </div>
+                  <BotaoCopiarChave chave={nota.access_key} />
+                </div>
               ) : null}
             </div>
           )}
@@ -406,12 +410,11 @@ function NotaInformadaCard({
     // a opcao noopener, que faria o retorno ser sempre nulo, e cortando o opener a mao
     const janela = window.open(portalDeConsulta(nota), "_blank");
     if (janela) janela.opener = null;
-    try {
-      await navigator.clipboard.writeText(nota.access_key);
-      setAviso("Chave copiada. Cole no campo da chave de acesso no portal da SEFAZ.");
-    } catch {
-      setAviso(`Copie a chave e cole no portal da SEFAZ: ${formatarChave(nota.access_key)}`);
-    }
+    setAviso(
+      (await copiarTexto(nota.access_key))
+        ? "Chave copiada. Cole no campo da chave de acesso no portal da SEFAZ."
+        : `Copie a chave e cole no portal da SEFAZ: ${formatarChave(nota.access_key)}`,
+    );
     if (!janela) setAviso("O navegador bloqueou a nova aba. Libere pop-ups para este site e toque de novo.");
   }
 
@@ -484,14 +487,43 @@ function NotaInformadaCard({
 
       <div className="mt-3 flex flex-wrap gap-2 border-t border-line pt-3">
         {nota.access_key ? (
-          <Button size="sm" variant="secondary" onClick={verNaSefaz}>
-            Ver na SEFAZ
-          </Button>
+          <>
+            <Button size="sm" variant="secondary" onClick={verNaSefaz}>
+              Ver na SEFAZ
+            </Button>
+            <BotaoCopiarChave chave={nota.access_key} />
+          </>
         ) : null}
         <Button size="sm" variant="ghost" onClick={abrirEdicao}>
           Editar
         </Button>
       </div>
     </Card>
+  );
+}
+
+/**
+ * Copia a chave sem espacos, do jeito que o campo do portal da SEFAZ aceita, e confirma no proprio
+ * botao por alguns segundos para nao empurrar o resto da tela.
+ */
+function BotaoCopiarChave({ chave }: { chave: string }) {
+  const [estado, setEstado] = useState<"parado" | "copiada" | "falhou">("parado");
+
+  useEffect(() => {
+    if (estado === "parado") return;
+    const t = setTimeout(() => setEstado("parado"), 2500);
+    return () => clearTimeout(t);
+  }, [estado]);
+
+  return (
+    <Button
+      size="sm"
+      variant="ghost"
+      className="shrink-0"
+      onClick={async () => setEstado((await copiarTexto(chave)) ? "copiada" : "falhou")}
+      aria-live="polite"
+    >
+      {estado === "copiada" ? "Chave copiada ✓" : estado === "falhou" ? "Não deu para copiar" : "Copiar chave"}
+    </Button>
   );
 }
