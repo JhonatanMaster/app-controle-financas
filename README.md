@@ -53,7 +53,7 @@ rateio de cada compra e das contas da casa entre as pessoas, e comparativos de g
 - Compras avulsas, só com o valor ou detalhadas por item, com seção própria
 - Compra pela nota fiscal: lendo o QR Code da NFC-e, a compra entra com loja, itens (unidade kg ou
   unidade, quantidade, preço unitário, total da linha), valor e forma de pagamento, e a nota fica
-  guardada para ver e baixar. A consulta à SEFAZ passa pelo serviço
+  guardada para ver no formato do cupom (DANFE NFC-e) e baixar em PDF. A consulta à SEFAZ passa pelo serviço
   [comunica sefaz](https://github.com/JhonatanMaster/comunica-sefaz), que roda numa internet
   residencial no Brasil
 - Nota fiscal informada à mão: a chave de acesso ou só o número, na compra avulsa, ao finalizar ou

@@ -1,9 +1,11 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { api, ApiError } from "@/lib/api";
 import { formatBRL, formatDateTime } from "@/lib/format";
+import { gerarPdfDoCupom, montarCupom, nomeDoPdf } from "@/lib/danfe";
 import {
+  baixarArquivo,
   baixarHtml,
   erroDaNotaInformada,
   formatarChave,
@@ -16,6 +18,7 @@ import {
 } from "@/lib/nota-fiscal";
 import type { FiscalNote, PurchaseItem } from "@/lib/types";
 import { CampoNotaFiscal } from "@/components/campo-nota-fiscal";
+import { CupomDanfe } from "@/components/cupom-danfe";
 import { Alert, Badge, Button, Card } from "@/components/ui";
 
 /**
@@ -57,6 +60,7 @@ function NotaImportadaCard({
 }) {
   const [aberta, setAberta] = useState(false);
   const [baixando, setBaixando] = useState(false);
+  const [gerandoPdf, setGerandoPdf] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
   const [confirmandoExclusao, setConfirmandoExclusao] = useState(false);
   const [excluindo, setExcluindo] = useState(false);
@@ -83,6 +87,19 @@ function NotaImportadaCard({
       setErro(err instanceof ApiError ? err.message : "Sem conexão para baixar a nota agora");
     } finally {
       setBaixando(false);
+    }
+  }
+
+  // Gerado no navegador com os dados ja carregados, entao funciona sem rede
+  async function baixarPdf() {
+    setErro(null);
+    setGerandoPdf(true);
+    try {
+      baixarArquivo(nomeDoPdf(nota), await gerarPdfDoCupom(montarCupom(nota, itens)));
+    } catch {
+      setErro("Não foi possível gerar o PDF da nota. Tente de novo.");
+    } finally {
+      setGerandoPdf(false);
     }
   }
 
@@ -136,25 +153,35 @@ function NotaImportadaCard({
           <Button size="sm" variant="secondary" onClick={() => setAberta(true)}>
             Ver nota completa
           </Button>
-          {nota.status === "importada" ? (
-            <Button size="sm" variant="ghost" onClick={baixar} loading={baixando}>
-              Baixar
-            </Button>
-          ) : null}
+          <Button size="sm" variant="ghost" onClick={baixarPdf} loading={gerandoPdf}>
+            Baixar PDF
+          </Button>
           <Button size="sm" variant="ghost" className="ml-auto text-red-700 hover:bg-red-50" onClick={() => setConfirmandoExclusao(true)}>
             Excluir
           </Button>
         </div>
       )}
 
-      {aberta ? <NotaFiscalDialog familyId={familyId} nota={nota} itens={itens} onClose={() => setAberta(false)} onBaixar={baixar} baixando={baixando} /> : null}
+      {aberta ? (
+        <NotaFiscalDialog
+          familyId={familyId}
+          nota={nota}
+          itens={itens}
+          onClose={() => setAberta(false)}
+          onBaixar={baixar}
+          baixando={baixando}
+          onBaixarPdf={baixarPdf}
+          gerandoPdf={gerandoPdf}
+        />
+      ) : null}
     </Card>
   );
 }
 
 /**
- * A nota inteira em duas vistas. O resumo e montado com os dados guardados e funciona sem rede. A
- * pagina original e a que a SEFAZ devolveu, exibida num iframe sem permissao de script.
+ * A nota inteira em tres vistas. O cupom no leiaute do DANFE NFCe e o resumo sao montados com os
+ * dados guardados e funcionam sem rede. A pagina original e a que a SEFAZ devolveu, exibida num
+ * iframe sem permissao de script.
  */
 function NotaFiscalDialog({
   familyId,
@@ -163,6 +190,8 @@ function NotaFiscalDialog({
   onClose,
   onBaixar,
   baixando,
+  onBaixarPdf,
+  gerandoPdf,
 }: {
   familyId: string;
   nota: FiscalNote;
@@ -170,8 +199,11 @@ function NotaFiscalDialog({
   onClose: () => void;
   onBaixar: () => void;
   baixando: boolean;
+  onBaixarPdf: () => void;
+  gerandoPdf: boolean;
 }) {
-  const [vista, setVista] = useState<"resumo" | "original">("resumo");
+  const [vista, setVista] = useState<"cupom" | "resumo" | "original">("cupom");
+  const cupom = useMemo(() => montarCupom(nota, itens), [nota, itens]);
   const [html, setHtml] = useState<string | null>(null);
   const [erro, setErro] = useState<string | null>(null);
 
@@ -205,7 +237,7 @@ function NotaFiscalDialog({
       >
         <div className="flex items-center justify-between gap-3 border-b border-line px-5 py-3">
           <div className="flex gap-1 rounded-xl bg-surface-2 p-1 text-sm">
-            {(["resumo", "original"] as const).map((v) => (
+            {(["cupom", "resumo", "original"] as const).map((v) => (
               <button
                 key={v}
                 type="button"
@@ -213,7 +245,7 @@ function NotaFiscalDialog({
                 onClick={() => setVista(v)}
                 className={`rounded-lg px-3 py-1.5 font-medium transition disabled:opacity-40 ${vista === v ? "bg-surface text-ink shadow-sm" : "text-muted"}`}
               >
-                {v === "resumo" ? "Resumo" : "Página da SEFAZ"}
+                {v === "cupom" ? "Cupom" : v === "resumo" ? "Resumo" : "Página da SEFAZ"}
               </button>
             ))}
           </div>
@@ -223,7 +255,9 @@ function NotaFiscalDialog({
         </div>
 
         <div className="min-h-0 flex-1 overflow-y-auto">
-          {vista === "original" ? (
+          {vista === "cupom" ? (
+            <CupomDanfe cupom={cupom} />
+          ) : vista === "original" ? (
             erro ? (
               <div className="p-5"><Alert>{erro}</Alert></div>
             ) : html === null ? (
@@ -298,9 +332,11 @@ function NotaFiscalDialog({
 
         {nota.status === "importada" ? (
           <div className="flex items-center justify-between gap-3 border-t border-line px-5 py-3">
-            <p className="text-xs text-muted">O arquivo abre no navegador e pode ser salvo em PDF pela impressão.</p>
-            <Button size="sm" variant="secondary" onClick={onBaixar} loading={baixando}>
-              Baixar nota
+            <Button size="sm" variant="ghost" onClick={onBaixar} loading={baixando} title="Baixa a página da SEFAZ como arquivo HTML">
+              Baixar página original
+            </Button>
+            <Button size="sm" onClick={onBaixarPdf} loading={gerandoPdf}>
+              Baixar PDF
             </Button>
           </div>
         ) : null}

@@ -318,6 +318,14 @@ Compra, itens e nota nascem numa única função do banco (`importar_nota_fiscal
 invoker`). A página é guardada sem nada executável e exibida num `iframe` com `sandbox` vazio. A
 chave é única por família, e a mesma nota lida duas vezes devolve a compra que já existe.
 
+**Cupom no leiaute do DANFE NFC-e.** A SEFAZ não entrega o XML da NFC-e ao consumidor, nem com
+certificado digital, então o cupom é montado no navegador com o que foi guardado na leitura:
+emitente, itens, totais, pagamento, chave, protocolo e o QR Code da consulta. Ele é a primeira
+vista da nota e pode ser baixado em PDF na largura da bobina (80 mm), gerado pelo `jsPDF` no próprio
+aparelho, sem passar pela API. As divisões de tributos e de consumidor ficam de fora porque a
+consulta resumida não as traz, e o cupom avisa que não substitui o documento fiscal. Notas
+informadas só pela chave ou pelo número não têm itens e continuam com "Ver na SEFAZ".
+
 **Nota informada à mão.** Quando o serviço está desligado, ou para quem prefere, a nota entra como
 dado da compra: a chave de acesso ou só o número, informados na compra avulsa, ao finalizar ou
 depois, em Editar. A chave é validada pelo dígito verificador no app e na API antes de qualquer

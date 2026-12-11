@@ -104,7 +104,11 @@ export function quantidadeLegivel(item: Pick<PurchaseItem, "quantity" | "unit">)
  * navegador como a pessoa viu no portal da SEFAZ.
  */
 export function baixarHtml(nomeDoArquivo: string, html: string) {
-  const blob = new Blob([html], { type: "text/html;charset=utf-8" });
+  baixarArquivo(nomeDoArquivo, new Blob([html], { type: "text/html;charset=utf-8" }));
+}
+
+/** Dispara o download do arquivo gerado no navegador, sem passar pela API */
+export function baixarArquivo(nomeDoArquivo: string, blob: Blob) {
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
