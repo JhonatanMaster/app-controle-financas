@@ -279,6 +279,61 @@ continua funcionando durante o bloqueio. O estado fica na memória do processo: 
 libera os bloqueios, o que é aceitável com uma única instância e evita consultar o banco a cada
 tentativa de login.
 
+### 15. Nota fiscal lida pelo QR Code através de uma conexão residencial
+
+O QR Code da NFC-e traz a URL da consulta pública do estado, com a chave e um hash que dispensa
+captcha. A página segue o leiaute nacional da consulta resumida (o XSLT do ENCAT), e a API lê
+dela itens, total, pagamentos e cabeçalho, primeiro pela marcação (`tabResult`, `txtTit`, `Rqtd`,
+`RUN`, `RvlUnit`, `valor`) e depois pelo texto corrido. Os testes ficam em
+`backend/src/lib/nfce.test.ts`, com um cupom real como modelo.
+
+**Quem busca a página não é a API.** Em produção a SEFAZ SP derrubou todas as conexões da VPS
+(`ECONNRESET`). Uma Edge Function do Supabase executada em São Paulo teve o mesmo resultado, o
+que mostrou que o portal recusa IPs de datacenter, e não só estrangeiros. Da internet de casa a
+consulta funciona, mas o navegador não pode ler a página por outro site, porque o portal não
+libera CORS.
+
+A busca fica então com o serviço [comunica sefaz](https://github.com/JhonatanMaster/comunica-sefaz),
+um container pequeno que roda numa internet residencial no Brasil:
+
+```
+App ──> API (VPS) ── fila em memória ──> comunica sefaz (casa) ──> SEFAZ SP
+                  <── página em base64 ──┘
+```
+
+- **Só conexões de saída.** O serviço mantém uma requisição aberta em `GET /relay/sefaz/proxima`
+  (long polling de 25 segundos), busca a página e devolve em `POST /relay/sefaz/resultado/:id`.
+  Não precisa de porta aberta, túnel nem IP fixo, e funciona atrás do CGNAT da operadora.
+- **Token compartilhado** (`SEFAZ_RELAY_TOKEN`, comparado em tempo constante). Sem ele as rotas
+  respondem 404 e a leitura automática fica desligada.
+- **A mesma trava `gov.br` dos dois lados.** O serviço só busca portais da SEFAZ, e a API confere
+  de novo o endereço final antes de usar a página.
+- **Serviço desligado não trava o app.** Sem contato há mais de 45 segundos, a API responde na hora
+  que a leitura está indisponível e oferece registrar só com a chave. Uma consulta sem resposta
+  em 35 segundos é abandonada.
+- **A fila mora na memória** do processo, como o bloqueio de login. Com uma única instância basta,
+  e uma consulta perdida num reinício só faz a pessoa ler o QR Code de novo.
+
+Compra, itens e nota nascem numa única função do banco (`importar_nota_fiscal`, `security
+invoker`). A página é guardada sem nada executável e exibida num `iframe` com `sandbox` vazio. A
+chave é única por família, e a mesma nota lida duas vezes devolve a compra que já existe.
+
+**Cupom no leiaute do DANFE NFC-e.** A SEFAZ não entrega o XML da NFC-e ao consumidor, nem com
+certificado digital, então o cupom é montado no navegador com o que foi guardado na leitura:
+emitente, itens, totais, pagamento, chave, protocolo e o QR Code da consulta. Ele é a primeira
+vista da nota e pode ser baixado em PDF na largura da bobina (80 mm), gerado pelo `jsPDF` no próprio
+aparelho, sem passar pela API. As divisões de tributos e de consumidor ficam de fora porque a
+consulta resumida não as traz, e o cupom avisa que não substitui o documento fiscal. Notas
+informadas só pela chave ou pelo número não têm itens e continuam com "Ver na SEFAZ".
+
+**Nota informada à mão.** Quando o serviço está desligado, ou para quem prefere, a nota entra como
+dado da compra: a chave de acesso ou só o número, informados na compra avulsa, ao finalizar ou
+depois, em Editar. A chave é validada pelo dígito verificador no app e na API antes de qualquer
+escrita, e pode ser lida do QR Code pela câmera, sem consultar nada. "Ver na SEFAZ" copia a chave e
+abre o portal do estado numa nova aba. As notas informadas usam os status `so_chave` e `so_numero`
+e podem ser corrigidas; as lidas pelo QR Code (`importada`) são o retrato do que a SEFAZ devolveu e
+não mudam.
+
 ## Modelo de dados
 
 | Entidade | Papel |
@@ -291,6 +346,7 @@ tentativa de login.
 | `stock_consumption_events` | Histórico de consumo, base para os comparativos |
 | `purchases` / `purchase_items` | Compras e seus itens, de reposição ou avulsas |
 | `purchase_splits` | Contribuição de cada pessoa numa compra |
+| `fiscal_notes` | Nota fiscal de uma compra: lida pelo QR Code, com itens e a página da SEFAZ, ou informada pela chave ou pelo número |
 | `bill_categories` / `bills` / `bill_splits` | Contas da casa e rateio |
 
 A view `shopping_list` expõe os itens abaixo do mínimo, já com a quantidade sugerida e a seção.
@@ -330,5 +386,8 @@ A ordem importa: os comparativos dependem dos dados produzidos pelas duas etapas
 
 - O Safari do iOS ignora `user-scalable=no` desde o iOS 10. Lá o duplo toque deixa de dar zoom,
   mas o gesto de pinça continua funcionando.
+- A leitura automática da nota depende do serviço comunica sefaz ligado numa internet residencial
+  (decisão 15). Com ele desligado, a nota entra só pela chave ou pelo número. Os itens lidos da nota
+  entram como avulsos e não abastecem o estoque.
 - Não há gestão de grupos de mercado além da criação: renomear, reordenar e excluir ficaram fora
   do escopo inicial. Excluir um grupo pelo banco devolve os itens para a seção "Outros".
