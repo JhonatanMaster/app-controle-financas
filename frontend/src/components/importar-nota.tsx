@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { api, ApiError } from "@/lib/api";
 import { formatBRL } from "@/lib/format";
+import { chaveDoQrCode } from "@/lib/nota-fiscal";
 import { LeitorQrCode } from "@/components/leitor-qrcode";
 import { Alert, Button, Input } from "@/components/ui";
 
@@ -15,8 +16,8 @@ type Falha =
 
 /**
  * Registra uma compra a partir da nota fiscal. A pessoa le o QR Code do cupom pela camera, por foto,
- * ou digita os 44 numeros da chave. A API consulta a SEFAZ e devolve a compra ja com itens, total e
- * forma de pagamento.
+ * cola o link do QR Code ou digita os 44 numeros da chave. A API consulta a SEFAZ e devolve a compra
+ * ja com itens, total e forma de pagamento.
  */
 export function ImportarNotaDialog({
   familyId,
@@ -60,7 +61,11 @@ export function ImportarNotaDialog({
     }
   }
 
-  const chaveDigitada = chave.replace(/\D/g, "");
+  // O link do QR Code aparece na consulta completa da SEFAZ e em notas enviadas por e-mail. Ele traz
+  // o hash da loja que libera a consulta sem captcha, entao vai inteiro para a API, e nao so a chave.
+  // O teclado continua numerico porque quem digita no celular digita a chave, e colar funciona igual
+  const linkColado = /^https?:\/\//i.test(chave.trim());
+  const chaveDigitada = linkColado ? chaveDoQrCode(chave).replace(/\D/g, "") : chave.replace(/\D/g, "");
 
   return (
     <div className="fixed inset-0 z-30 flex items-end justify-center bg-black/50 p-4 sm:items-center" onClick={onClose}>
@@ -112,7 +117,7 @@ export function ImportarNotaDialog({
                   }}
                   className={`flex-1 rounded-lg py-2 font-medium transition ${modo === m ? "bg-surface text-ink shadow-sm" : "text-muted"}`}
                 >
-                  {m === "camera" ? "Ler QR Code" : "Digitar chave"}
+                  {m === "camera" ? "Ler QR Code" : "Digitar ou colar"}
                 </button>
               ))}
             </div>
@@ -156,22 +161,29 @@ export function ImportarNotaDialog({
                 className="flex flex-col gap-3"
                 onSubmit={(e) => {
                   e.preventDefault();
-                  importar(chaveDigitada);
+                  importar(linkColado ? chave.trim() : chaveDigitada);
                 }}
               >
                 <Input
-                  label="Chave de acesso"
+                  label="Chave de acesso ou link do QR Code"
                   name="chave"
                   inputMode="numeric"
                   autoComplete="off"
-                  placeholder="44 números, abaixo do QR Code"
+                  placeholder="44 números, ou cole o link do QR Code"
                   value={chave}
                   onChange={(e) => setChave(e.target.value)}
-                  hint={`${chaveDigitada.length} de 44 números`}
+                  hint={
+                    linkColado
+                      ? chaveDigitada.length === 44
+                        ? "Link do QR Code: a nota vem com os itens"
+                        : "Este link não traz uma chave de nota fiscal"
+                      : `${chaveDigitada.length} de 44 números`
+                  }
                 />
                 <p className="text-xs text-muted">
                   Só com a chave a SEFAZ não libera os itens sem captcha, então a compra entra com o CNPJ da loja, o
-                  número da nota e o mês, e você informa o valor. Pelo QR Code tudo é preenchido sozinho.
+                  número da nota e o mês, e você informa o valor. Com o link do QR Code, que aparece na consulta
+                  completa da SEFAZ em Inf. Adicionais, tudo é preenchido sozinho, como na leitura pela câmera.
                 </p>
                 <Button type="submit" disabled={chaveDigitada.length !== 44}>
                   Registrar nota
