@@ -11,6 +11,7 @@ import { purchasesRoutes } from "./routes/purchases.routes.js";
 import { fuelRoutes } from "./routes/fuel.routes.js";
 import { fiscalNotesRoutes } from "./routes/fiscal-notes.routes.js";
 import { relayRoutes } from "./routes/relay.routes.js";
+import { inflationRoutes } from "./routes/inflation.routes.js";
 
 // Resolvido a partir do arquivo compilado, entao funciona tanto em src quanto em dist
 const { version: APP_VERSION } = JSON.parse(
@@ -79,6 +80,7 @@ await app.register(purchasesRoutes);
 await app.register(fuelRoutes);
 await app.register(fiscalNotesRoutes);
 await app.register(relayRoutes);
+await app.register(inflationRoutes);
 
 try {
   await app.listen({ port: env.PORT, host: "0.0.0.0" });

@@ -13,12 +13,14 @@ import { erroDaNotaInformada, nomeDoModelo } from "@/lib/nota-fiscal";
 import { MonthlyCostChart } from "@/components/monthly-cost-chart";
 import { CampoNotaFiscal } from "@/components/campo-nota-fiscal";
 import { ImportarNotaDialog } from "@/components/importar-nota";
+import { InflacaoDaCasaCard, useInflacaoDaCasa } from "@/components/inflacao-da-casa";
 import { Alert, Badge, Button, Card, Empty, Input, InputMoeda, PageTitle, SectionHeader, Select, Spinner } from "@/components/ui";
 
 export default function ComprasPage() {
   const router = useRouter();
   const shopping = useFamilyData("/shopping-list", (raw) => (raw as { items: ShoppingListItem[] }).items);
   const purchases = useFamilyData("/purchases", (raw) => (raw as { purchases: PurchaseSummary[] }).purchases);
+  const inflacao = useInflacaoDaCasa();
   const familyId = purchases.familyId;
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -129,6 +131,8 @@ export default function ComprasPage() {
             purchases.reload();
             // Os itens ligados na leitura ja somaram no estoque e podem ter saido da lista
             shopping.reload();
+            // E trazem precos novos para a cesta
+            inflacao.reload();
           }}
           onImportada={(id) => router.push(`/app/compras/${id}`)}
         />
@@ -276,6 +280,11 @@ export default function ComprasPage() {
             ))}
           </div>
         )}
+      </section>
+
+      <section className="mt-8">
+        <h2 className="mb-3 text-base font-semibold text-ink">Inflação da sua casa</h2>
+        <InflacaoDaCasaCard inflacao={inflacao} />
       </section>
 
       <section className="mt-8">

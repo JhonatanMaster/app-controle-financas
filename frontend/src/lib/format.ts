@@ -20,3 +20,10 @@ export function formatDateTime(iso: string) {
 export function formatQty(value: number) {
   return Number.isInteger(value) ? String(value) : value.toFixed(2).replace(".", ",");
 }
+
+const percentual = new Intl.NumberFormat("pt-BR", { style: "percent", minimumFractionDigits: 1, maximumFractionDigits: 1 });
+
+/** Fracao como porcentagem, 0.1552 vira 15,5% */
+export function formatPercent(value: number) {
+  return percentual.format(value);
+}

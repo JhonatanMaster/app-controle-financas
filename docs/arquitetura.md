@@ -376,6 +376,29 @@ primeira conferência ensina o app, e o vínculo fica em `product_links`.
   `importar_nota_fiscal`, então o RLS de cada tabela vale como numa escrita comum e nenhuma delas
   precisa repetir a checagem de família.
 
+### 17. Inflação da sua casa
+
+O índice oficial mede uma cesta média. A pergunta da família é outra: quanto a compra que ela faz
+de verdade ficou mais cara. A função `household_inflation` responde por item do estoque, e a API
+(`lib/inflacao.ts`) monta a cesta.
+
+- **Cesta recente.** Cada item pesa pela quantidade que entrou no estoque na janela recente, então
+  o total compara o que a família pagou agora com o que pagaria pela mesma compra antes. Produto
+  que deixou de ser comprado não puxa o resultado.
+- **Âncora na última compra ligada, não no dia de hoje.** A janela recente é o mês que termina na
+  compra mais recente com itens ligados. Ancorada em hoje, a família que passou um mês sem importar
+  nota ficaria sem comparação nenhuma.
+- **Janelas com tolerância.** A janela antiga tem dois meses, centrada em 3, 6 ou 12 meses antes da
+  âncora, porque ninguém compra o mesmo produto todo mês no mesmo dia. Só entram itens presentes
+  nas duas janelas.
+- **Preço por unidade do estoque.** O preço é o total pago dividido por `quantidade × fator`, e por
+  isso só valem itens ligados pela nota (`stock_factor` preenchido). Sem o fator, o mesmo produto
+  em embalagens diferentes pareceria subir ou cair de preço.
+- **Mínimo de 3 produtos.** Com menos, um único item que subiu muito decide o resultado sozinho, e
+  a tela explica quantos faltam em vez de mostrar um percentual.
+- **Leitura com o token do usuário.** A função é `security invoker` e `stable`, então o RLS de
+  compras e notas limita a leitura à família de quem pede.
+
 ## Modelo de dados
 
 | Entidade | Papel |
@@ -443,5 +466,7 @@ A ordem importa: os comparativos dependem dos dados produzidos pelas duas etapas
 - O bloqueio de item em compra finalizada mora na API, que confere a compra antes de gravar. Uma
   finalização que aconteça entre a conferência e a gravação ainda deixa o item mudar. Fechar essa
   corrida pede um trigger em `purchase_items`, que ficou para depois.
+- A inflação da sua casa só enxerga produtos das notas lidas pelo QR Code e ligados ao estoque.
+  Compras registradas à mão, sem nota ou só com a chave, não entram na conta (decisão 17).
 - Não há gestão de grupos de mercado além da criação: renomear, reordenar e excluir ficaram fora
   do escopo inicial. Excluir um grupo pelo banco devolve os itens para a seção "Outros".

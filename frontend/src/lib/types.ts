@@ -238,3 +238,32 @@ export type Person = {
   created_at: string;
 };
 
+/** Um item da cesta, com o preco por unidade do estoque nas duas janelas comparadas */
+export type ItemDaInflacao = {
+  stockItemId: string;
+  nome: string;
+  unidade: string;
+  precoAntes: number;
+  precoAgora: number;
+  /** Quanto entrou no estoque na janela recente, o peso do item na cesta */
+  quantidade: number;
+  /** Quanto a quantidade recente custou a mais, ou a menos quando negativa, em reais */
+  diferenca: number;
+  /** Fracao, 0.1 e 10% */
+  percentual: number;
+  lojaAntes: string | null;
+  lojaAgora: string | null;
+  dataAntes: string;
+  dataAgora: string;
+};
+
+export type InflacaoDaCasa = {
+  meses: 3 | 6 | 12;
+  /** Falso com menos produtos que o minimo, quando o total nao vem */
+  suficiente: boolean;
+  produtos: number;
+  minimo: number;
+  total: { antes: number; agora: number; diferenca: number; percentual: number } | null;
+  /** Do que mais subiu em reais para o que mais caiu */
+  itens: ItemDaInflacao[];
+};

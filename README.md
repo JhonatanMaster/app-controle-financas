@@ -67,6 +67,9 @@ rateio de cada compra e das contas da casa entre as pessoas, e comparativos de g
 **Gastos**
 - Histórico agrupado por semana, mês ou intervalo escolhido no calendário, com o total de cada período
 - Gráfico do custo dos últimos três meses
+- Inflação da sua casa: compara o preço por unidade dos produtos das notas ligadas ao estoque no
+  último mês com o de 3, 6 ou 12 meses antes, e diz quanto a mesma cesta ficou mais cara ou mais
+  barata, com os produtos que mais subiram e mais caíram
 - Rateio de compras por pessoa, com a soma obrigatoriamente igual ao total (disponível na API,
   tela prevista para a próxima versão)
 
@@ -313,6 +316,8 @@ Nota fiscal na compra e itens da nota no estoque.
 - Itens vendidos a peso pedem, na primeira vez, quanto 1 kg da nota vale no estoque
 - Desfazer o vínculo de um item tira do estoque o que ele somou e esquece o vínculo aprendido;
   excluir a nota faz o mesmo com todos os itens dela
+- Inflação da sua casa em Compras: quanto a cesta que a família compra ficou mais cara em 3, 6 ou
+  12 meses, com as mesmas quantidades, e os produtos que mais subiram e mais caíram
 - Controle de combustível: aba Combustível para registrar valor, tipo (gasolina ou álcool) e posto
   de cada abastecimento, com filtro por período, gráfico dos últimos três meses e fila offline.
   Cada pessoa vê os próprios registros, e o titular pode compartilhar com a família inteira
