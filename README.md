@@ -4,7 +4,7 @@ Web app para organizar as finanças de uma casa em família: controla o estoque 
 monta a lista de compras sozinho, acompanha as compras no mercado e divide as despesas entre
 os moradores.
 
-**Versão atual: 1.3.0** · [histórico de versões](#versões) · [decisões de arquitetura](docs/arquitetura.md)
+**Versão atual: 1.4.0** · [histórico de versões](#versões) · [decisões de arquitetura](docs/arquitetura.md)
 
 ## A dor que ele resolve
 
@@ -58,6 +58,11 @@ rateio de cada compra e das contas da casa entre as pessoas, e comparativos de g
   residencial no Brasil
 - Nota fiscal informada à mão: a chave de acesso ou só o número, na compra avulsa, ao finalizar ou
   depois, em Editar, com o botão "Ver na SEFAZ" que copia a chave e abre o portal de consulta
+- Itens da nota ligados ao estoque: depois da leitura, cada item da nota é ligado a um item da
+  despensa (ou vira um item novo, ou é ignorado sempre), e o estoque sobe com a quantidade
+  comprada. O app aprende o vínculo pela loja e pelo código do produto, então a próxima nota da
+  mesma loja entra ligada sem perguntar. Itens vendidos a peso pedem quanto 1 kg vale no estoque, e
+  um vínculo errado pode ser desfeito item a item
 
 **Gastos**
 - Histórico agrupado por semana, mês ou intervalo escolhido no calendário, com o total de cada período
@@ -215,7 +220,9 @@ docker compose -f docker-compose.yml up -d                               # sempr
   token do próprio usuário. Assim as políticas de Row Level Security do Postgres continuam valendo:
   mesmo que uma rota tenha um bug, uma família não consegue ler dados de outra.
 - O **banco** guarda as regras que não podem falhar: o consumo decrementa o estoque, finalizar uma
-  compra incrementa o estoque uma única vez, e o rateio bloqueia qualquer soma acima do total.
+  compra incrementa o estoque uma única vez, e o rateio bloqueia qualquer soma acima do total. O
+  item da nota ligado ao estoque soma uma única vez, e excluir a nota ou desfazer o vínculo tira do
+  estoque o que ele somou.
 - Os **e-mails** de convite e recuperação de senha são enviados pelo Resend. O Resend só entrega;
   o conteúdo e a lógica ficam no backend.
 - **Erros do banco nunca chegam crus ao cliente**: a API traduz cada código do Postgres para uma
@@ -235,6 +242,8 @@ O raciocínio por trás de cada escolha, incluindo as alternativas descartadas, 
 | `stock_groups` | Seções do mercado, na ordem em que se percorre as gôndolas |
 | `stock_items`, `stock_consumption_events` | Itens da despensa e registro de consumo |
 | `purchases`, `purchase_items`, `purchase_splits` | Compras, itens do carrinho e rateio |
+| `fiscal_notes` | Nota fiscal da compra, lida pelo QR Code ou informada pela chave ou pelo número |
+| `product_links` | Vínculo aprendido entre o produto da nota (loja e código, ou descrição) e o item do estoque |
 | `bill_categories`, `bills`, `bill_splits` | Contas da casa e rateio (próxima fase) |
 | view `shopping_list` | Itens no mínimo, com quantidade sugerida e a seção do item |
 
@@ -283,7 +292,32 @@ Cada release tem uma tag `vX.Y.Z` no Git. As versões anteriores à 1.3.0 foram 
 retroativamente, sobre os commits que fecharam cada entrega. A linha 1.x começa na primeira
 publicação em produção, com dados reais de uso; antes disso não houve release.
 
-### 1.3.0 · versão atual
+### 1.4.0 · versão atual
+
+Nota fiscal na compra e itens da nota no estoque.
+
+- Compra registrada pela nota fiscal: lendo o QR Code da NFC-e, a compra entra com loja, itens,
+  total e forma de pagamento. A consulta à SEFAZ passa pelo serviço comunica sefaz, que roda numa
+  internet residencial, porque o portal recusa conexões de datacenter
+- Cupom no leiaute do DANFE NFC-e, com download em PDF gerado no aparelho e da página original da
+  SEFAZ
+- Nota informada à mão pela chave de acesso ou só pelo número, na compra avulsa, ao finalizar ou
+  depois, com "Ver na SEFAZ", botão para copiar a chave e aceite do link do QR Code colado no campo
+- Exclusão da nota lida por engano, levando a compra junto
+- Itens da nota ligados ao estoque, com conferência logo depois da leitura ou mais tarde pelo
+  detalhe da compra: ligar a um item da despensa, criar um item novo (reaproveitando o que já tem o
+  mesmo nome), ignorar sempre ou decidir depois
+- Vínculo aprendido pela loja e pelo código do produto, com a descrição como reserva. Os itens já
+  conhecidos entram no estoque sozinhos na próxima nota, e os outros chegam com uma sugestão pelo
+  nome, que só vale depois de confirmada
+- Itens vendidos a peso pedem, na primeira vez, quanto 1 kg da nota vale no estoque
+- Desfazer o vínculo de um item tira do estoque o que ele somou e esquece o vínculo aprendido;
+  excluir a nota faz o mesmo com todos os itens dela
+- Controle de combustível: aba Combustível para registrar valor, tipo (gasolina ou álcool) e posto
+  de cada abastecimento, com filtro por período, gráfico dos últimos três meses e fila offline.
+  Cada pessoa vê os próprios registros, e o titular pode compartilhar com a família inteira
+
+### 1.3.0
 
 Histórico de gastos e acabamento para uso no celular.
 

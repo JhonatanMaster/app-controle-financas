@@ -165,7 +165,7 @@ export default function PurchaseDetailPage() {
                     <p className="truncate font-medium text-ink">{item.item_name}</p>
                     <p className="text-xs text-muted">
                       {item.total_price !== undefined && item.total_price !== null
-                        ? `${quantidadeLegivel(item)} ${unidadeLegivel(item.unit)}${item.unit_price !== null ? ` × ${formatBRL(item.unit_price)}` : ""}`
+                        ? `${quantidadeLegivel(item)} ${unidadeLegivel(item.unit)}${item.unit_price !== null ? ` × ${formatBRL(item.unit_price)}` : ""}${item.stock_items?.name ? ` · no estoque como ${item.stock_items.name}` : ""}`
                         : item.stock_items
                           ? `estoque: ${formatQty(item.stock_items.current_quantity)} · ideal ${formatQty(item.stock_items.ideal_quantity)} ${item.stock_items.unit}`
                           : "item avulso"}

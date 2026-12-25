@@ -4,10 +4,10 @@ import { useState } from "react";
 import { api, ApiError } from "@/lib/api";
 import { formatBRL } from "@/lib/format";
 import { chaveDoQrCode } from "@/lib/nota-fiscal";
+import type { ResultadoDaImportacao } from "@/lib/types";
+import { ConferirItens } from "@/components/conferir-itens";
 import { LeitorQrCode } from "@/components/leitor-qrcode";
 import { Alert, Button, Input } from "@/components/ui";
-
-type Resultado = { purchaseId: string; status: "importada" | "so_chave"; itens: number; totalValue: number | null };
 
 type Falha =
   | { tipo: "repetida"; mensagem: string; purchaseId: string }
@@ -32,7 +32,7 @@ export function ImportarNotaDialog({
   const [chave, setChave] = useState("");
   const [enviando, setEnviando] = useState(false);
   const [falha, setFalha] = useState<Falha | null>(null);
-  const [concluida, setConcluida] = useState<Resultado | null>(null);
+  const [concluida, setConcluida] = useState<ResultadoDaImportacao | null>(null);
   // Remonta o leitor para ler de novo depois de uma falha
   const [leitura, setLeitura] = useState(0);
 
@@ -40,7 +40,7 @@ export function ImportarNotaDialog({
     setFalha(null);
     setEnviando(true);
     try {
-      const res = await api<Resultado>(`/families/${familyId}/fiscal-notes/import`, {
+      const res = await api<ResultadoDaImportacao>(`/families/${familyId}/fiscal-notes/import`, {
         method: "POST",
         body: { conteudo, apenasChave },
       });
@@ -67,13 +67,20 @@ export function ImportarNotaDialog({
   const linkColado = /^https?:\/\//i.test(chave.trim());
   const chaveDigitada = linkColado ? chaveDoQrCode(chave).replace(/\D/g, "") : chave.replace(/\D/g, "");
 
+  // Sobrou item sem vinculo aprendido, entao a conferencia aparece logo, enquanto a pessoa ainda
+  // tem o cupom na mao
+  const conferindo =
+    concluida?.status === "importada" && concluida.noteId && concluida.vinculos && concluida.vinculos.pendentes > 0
+      ? { noteId: concluida.noteId, ...concluida.vinculos }
+      : null;
+
   return (
     <div className="fixed inset-0 z-30 flex items-end justify-center bg-black/50 p-4 sm:items-center" onClick={onClose}>
       <div
         role="dialog"
         aria-modal="true"
         aria-labelledby="importar-nota-titulo"
-        className="max-h-[92vh] w-full max-w-md overflow-y-auto rounded-2xl bg-surface p-5 shadow-xl"
+        className={`max-h-[92vh] w-full overflow-y-auto rounded-2xl bg-surface p-5 shadow-xl ${conferindo ? "max-w-lg" : "max-w-md"}`}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="mb-4 flex items-start justify-between gap-3">
@@ -88,13 +95,38 @@ export function ImportarNotaDialog({
           </Button>
         </div>
 
-        {concluida ? (
+        {concluida && conferindo ? (
+          <div className="flex flex-col gap-4">
+            <Alert tone="info">
+              {conferindo.automaticos > 0 ? (
+                <>
+                  {conferindo.automaticos === 1 ? "1 item entrou" : `${conferindo.automaticos} itens entraram`} no estoque sozinho
+                  {conferindo.automaticos === 1 ? "" : "s"}, confira {conferindo.pendentes === 1 ? "o outro" : `os outros ${conferindo.pendentes}`}.
+                </>
+              ) : (
+                <>
+                  Nota lida com {concluida.itens} {concluida.itens === 1 ? "item" : "itens"}, total de{" "}
+                  <strong>{formatBRL(concluida.totalValue)}</strong>. Escolha onde cada item entra no estoque.
+                </>
+              )}
+            </Alert>
+            <ConferirItens
+              familyId={familyId}
+              noteId={conferindo.noteId}
+              onConcluida={() => onImportada(concluida.purchaseId)}
+              onPular={() => onImportada(concluida.purchaseId)}
+            />
+          </div>
+        ) : concluida ? (
           <div className="flex flex-col gap-4">
             <Alert tone="info">
               {concluida.status === "importada" ? (
                 <>
                   Nota lida com {concluida.itens} {concluida.itens === 1 ? "item" : "itens"}, total de{" "}
                   <strong>{formatBRL(concluida.totalValue)}</strong>.
+                  {concluida.vinculos && concluida.vinculos.automaticos > 0
+                    ? ` ${concluida.vinculos.automaticos === 1 ? "1 item entrou" : `${concluida.vinculos.automaticos} itens entraram`} no estoque.`
+                    : null}
                 </>
               ) : (
                 <>Nota registrada só pela chave. Informe o valor da compra na próxima tela.</>

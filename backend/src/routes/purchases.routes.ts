@@ -96,7 +96,7 @@ export async function purchasesRoutes(app: FastifyInstance) {
     const { data, error } = await ctx.supabase
       .from("purchases")
       .select(
-        "*, purchase_items(id, stock_item_id, item_name, quantity, unit, unit_price, total_price, product_code, group_id, stock_groups(id, name, sort_order), stock_items(unit, ideal_quantity, current_quantity, stock_groups(id, name, sort_order))), purchase_splits(id, person_id, amount, people(name)), purchase_value_changes(id, old_value, new_value, changed_by_name, changed_at), fiscal_notes(id, access_key, model, status, uf_code, series, number, issuer_name, issuer_cnpj, issuer_address, issued_at, total_value, discount_value, items_count, payments, authorization_protocol, consultation_url, created_at)",
+        "*, purchase_items(id, stock_item_id, item_name, quantity, unit, unit_price, total_price, product_code, stock_factor, stock_ignored, group_id, stock_groups(id, name, sort_order), stock_items(name, unit, ideal_quantity, current_quantity, stock_groups(id, name, sort_order))), purchase_splits(id, person_id, amount, people(name)), purchase_value_changes(id, old_value, new_value, changed_by_name, changed_at), fiscal_notes(id, access_key, model, status, uf_code, series, number, issuer_name, issuer_cnpj, issuer_address, issued_at, total_value, discount_value, items_count, payments, authorization_protocol, consultation_url, created_at)",
       )
       .eq("id", purchaseId)
       .order("item_name", { referencedTable: "purchase_items", ascending: true })

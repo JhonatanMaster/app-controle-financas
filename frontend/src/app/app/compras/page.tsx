@@ -127,6 +127,8 @@ export default function ComprasPage() {
           onClose={() => {
             setLendoNota(false);
             purchases.reload();
+            // Os itens ligados na leitura ja somaram no estoque e podem ter saido da lista
+            shopping.reload();
           }}
           onImportada={(id) => router.push(`/app/compras/${id}`)}
         />

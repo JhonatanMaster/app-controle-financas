@@ -19,6 +19,7 @@ import {
 } from "@/lib/nota-fiscal";
 import type { FiscalNote, PurchaseItem } from "@/lib/types";
 import { CampoNotaFiscal } from "@/components/campo-nota-fiscal";
+import { ConferirItensDialog } from "@/components/conferir-itens";
 import { CupomDanfe } from "@/components/cupom-danfe";
 import { Alert, Badge, Button, Card } from "@/components/ui";
 
@@ -42,21 +43,26 @@ export function NotaFiscalCard({
   onExcluida: () => void;
 }) {
   if (nota?.status === "importada") {
-    return <NotaImportadaCard familyId={familyId} nota={nota} itens={itens} onExcluida={onExcluida} />;
+    return <NotaImportadaCard familyId={familyId} nota={nota} itens={itens} onAlterada={onAlterada} onExcluida={onExcluida} />;
   }
   return <NotaInformadaCard familyId={familyId} purchaseId={purchaseId} nota={nota} onAlterada={onAlterada} />;
 }
 
-/** Nota lida pelo QR Code, com os itens, a pagina original da SEFAZ, o download e a exclusao */
+/**
+ * Nota lida pelo QR Code, com os itens, a pagina original da SEFAZ, o download, a conferencia dos
+ * itens com o estoque e a exclusao
+ */
 function NotaImportadaCard({
   familyId,
   nota,
   itens,
+  onAlterada,
   onExcluida,
 }: {
   familyId: string;
   nota: FiscalNote;
   itens: PurchaseItem[];
+  onAlterada: () => void;
   onExcluida: () => void;
 }) {
   const [aberta, setAberta] = useState(false);
@@ -65,6 +71,11 @@ function NotaImportadaCard({
   const [erro, setErro] = useState<string | null>(null);
   const [confirmandoExclusao, setConfirmandoExclusao] = useState(false);
   const [excluindo, setExcluindo] = useState(false);
+  const [conferindo, setConferindo] = useState(false);
+
+  const pendentes = itens.filter((i) => !i.stock_item_id && !i.stock_ignored).length;
+  const conferidos = itens.length - pendentes;
+  const somouNoEstoque = itens.some((i) => i.stock_item_id && i.stock_factor);
 
   async function excluir() {
     setErro(null);
@@ -137,8 +148,8 @@ function NotaImportadaCard({
         <div className="mt-3 flex flex-col gap-3 rounded-xl border border-red-200 bg-red-50 p-3">
           <p className="text-sm text-red-800">
             Excluir esta nota? A compra registrada por ela também será excluída
-            {itens.length > 0 ? `, com ${itens.length === 1 ? "o item" : `os ${itens.length} itens`} e o valor` : ""}. Não dá para
-            desfazer.
+            {itens.length > 0 ? `, com ${itens.length === 1 ? "o item" : `os ${itens.length} itens`} e o valor` : ""}.
+            {somouNoEstoque ? " O que ela somou no estoque será retirado." : ""} Não dá para desfazer.
           </p>
           <div className="flex flex-wrap justify-end gap-2">
             <Button size="sm" variant="ghost" onClick={() => setConfirmandoExclusao(false)} disabled={excluindo}>
@@ -157,11 +168,36 @@ function NotaImportadaCard({
           <Button size="sm" variant="ghost" onClick={baixarPdf} loading={gerandoPdf}>
             Baixar PDF
           </Button>
+          {pendentes > 0 ? (
+            <Button size="sm" variant="secondary" onClick={() => setConferindo(true)}>
+              Ligar itens ao estoque ({pendentes})
+            </Button>
+          ) : conferidos > 0 ? (
+            <Button size="sm" variant="ghost" onClick={() => setConferindo(true)}>
+              Itens no estoque
+            </Button>
+          ) : null}
           <Button size="sm" variant="ghost" className="ml-auto text-red-700 hover:bg-red-50" onClick={() => setConfirmandoExclusao(true)}>
             Excluir
           </Button>
         </div>
       )}
+
+      {conferindo ? (
+        <ConferirItensDialog
+          familyId={familyId}
+          noteId={nota.id}
+          onClose={() => {
+            // Um Desfazer na conferencia ja mudou o estoque mesmo sem confirmar nada
+            setConferindo(false);
+            onAlterada();
+          }}
+          onConcluida={() => {
+            setConferindo(false);
+            onAlterada();
+          }}
+        />
+      ) : null}
 
       {aberta ? (
         <NotaFiscalDialog

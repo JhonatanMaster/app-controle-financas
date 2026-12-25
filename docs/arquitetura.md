@@ -67,6 +67,11 @@ Três regras não podem ficar inconsistentes em hipótese alguma, então são tr
 - Registrar consumo decrementa o estoque, e o check constraint impede que ele fique negativo.
 - Finalizar uma compra incrementa o estoque **uma única vez**, na transição de `finalized_at`
   de nulo para preenchido. Editar o valor depois não soma de novo.
+- O item da nota fiscal ligado ao estoque soma **uma única vez**, e excluir a nota ou desfazer o
+  vínculo tira o que ele somou. A nota já nasce finalizada, então o trigger da finalização não
+  vale para ela, e quem soma é a função `ligar_itens_da_nota`, que trava cada item e pula o que já
+  foi ligado. `excluir_nota_importada` e `desfazer_vinculo_do_item` descontam na mesma transação,
+  sem deixar o estoque negativo, porque parte do que entrou pode já ter sido consumida.
 - A soma do rateio nunca passa do valor total, e o status vira `fechado` sozinho quando a soma
   iguala o total. Vale nos dois sentidos: mexer no rateio e também corrigir o total, que é
   recusado se ficar abaixo do já rateado.
@@ -315,7 +320,9 @@ App ──> API (VPS) ── fila em memória ──> comunica sefaz (casa) ─�
   e uma consulta perdida num reinício só faz a pessoa ler o QR Code de novo.
 
 Compra, itens e nota nascem numa única função do banco (`importar_nota_fiscal`, `security
-invoker`). A página é guardada sem nada executável e exibida num `iframe` com `sandbox` vazio. A
+invoker`). Logo depois, os itens com vínculo aprendido são ligados ao estoque por
+`ligar_itens_da_nota` (decisão 16); uma falha nessa etapa não desfaz a importação, e os itens só
+ficam pendentes de conferência. A página é guardada sem nada executável e exibida num `iframe` com `sandbox` vazio. A
 chave é única por família, e a mesma nota lida duas vezes devolve a compra que já existe.
 
 **Cupom no leiaute do DANFE NFC-e.** A SEFAZ não entrega o XML da NFC-e ao consumidor, nem com
@@ -334,6 +341,37 @@ abre o portal do estado numa nova aba. As notas informadas usam os status `so_ch
 e podem ser corrigidas; as lidas pelo QR Code (`importada`) são o retrato do que a SEFAZ devolveu e
 não mudam.
 
+### 16. Vínculo aprendido entre o produto da nota e o item do estoque
+
+A nota descreve o produto como o mercado cadastrou ("MISTURA PARA BOLO DONA BENTA 450G COCO") e a
+despensa como a família chama ("Mistura para bolo"). Perguntar a cada nota seria inviável, então a
+primeira conferência ensina o app, e o vínculo fica em `product_links`.
+
+- **Loja e código primeiro.** O código do produto é interno de cada loja, então só vale junto do
+  CNPJ do emitente. É o vínculo mais confiável e é aplicado sozinho na importação.
+- **Descrição como reserva.** Para loja que não informa código, e para reconhecer o produto em
+  outra loja, vale a descrição normalizada (caixa alta, sem acento, espaços simples), calculada
+  sempre pela API a partir do item gravado, nunca a partir do que o cliente enviou.
+- **Ambiguidade não decide sozinha.** Se a mesma descrição foi ligada a destinos diferentes em lojas
+  diferentes, o vínculo por descrição é descartado e o item volta a pedir conferência.
+- **Fator.** Guarda quanto 1 unidade da nota vale no estoque. Pacote vendido por unidade vale 1;
+  carne vendida em kg e contada em bandejas vale outra coisa. Só é perguntado para itens a peso, na
+  primeira vez.
+- **Sugestão pelo nome nunca é aplicada sozinha.** Sem vínculo, a API sugere o item da despensa
+  com mais palavras em comum, aceitando as abreviações do cupom (BISC, HIG, LIMP). A abreviação
+  vale meia palavra, então sozinha nunca sugere nada: MAC não vira "Macarrão" nem SAL vira
+  "Salsicha". É um palpite marcado como sugestão, e só vale depois de a pessoa confirmar.
+- **Criar reaproveita.** Pedir um item novo com o nome de um que já existe na família liga ao
+  existente, em vez de dividir o estoque entre dois itens iguais. A tela já troca a escolha para o
+  item existente, para o fator ser perguntado na unidade dele, e o banco recusa se a unidade pedida
+  for outra.
+- **Desfazer.** O item ligado ao produto errado pode ser desfeito: sai do estoque o que ele somou, e
+  o vínculo aprendido é apagado, senão a próxima nota da mesma loja repetiria o erro.
+- **`security invoker` em vez de `definer`.** As três funções (`ligar_itens_da_nota`,
+  `desfazer_vinculo_do_item`, `excluir_nota_importada`) rodam com o token do usuário, como
+  `importar_nota_fiscal`, então o RLS de cada tabela vale como numa escrita comum e nenhuma delas
+  precisa repetir a checagem de família.
+
 ## Modelo de dados
 
 | Entidade | Papel |
@@ -347,6 +385,7 @@ não mudam.
 | `purchases` / `purchase_items` | Compras e seus itens, de reposição ou avulsas |
 | `purchase_splits` | Contribuição de cada pessoa numa compra |
 | `fiscal_notes` | Nota fiscal de uma compra: lida pelo QR Code, com itens e a página da SEFAZ, ou informada pela chave ou pelo número |
+| `product_links` | Vínculo aprendido entre o produto da nota (CNPJ e código, ou descrição) e o item do estoque, com o fator ou a marca de ignorado |
 | `bill_categories` / `bills` / `bill_splits` | Contas da casa e rateio |
 
 A view `shopping_list` expõe os itens abaixo do mínimo, já com a quantidade sugerida e a seção.
@@ -362,6 +401,12 @@ pacote sugere comprar 2; zerar sugere comprar 3.
 pode levar mais ou menos que o sugerido. Ao finalizar, o estoque recebe o que foi comprado de
 fato. O valor pode ser informado na hora ou depois, e corrigido quando foi digitado errado. Cada
 correção aparece no histórico da compra com o valor anterior riscado, o autor e o horário.
+
+**Nota e estoque.** Cada item da nota importada fica pendente, ligado ou ignorado. Ligar soma
+`quantidade × fator` no estoque uma única vez; ignorar marca o produto para não perguntar de
+novo. O item criado na conferência nasce com o que foi comprado como ideal e mínimo 0, então só
+entra na lista de compras quando zerar, até a pessoa definir quando quer repor. Excluir a nota ou
+desfazer o vínculo de um item devolve o estoque ao que era, sem passar de zero.
 
 **Rateio.** A soma das contribuições precisa fechar exatamente com o total. Compra sem valor
 definido não pode ser rateada.
@@ -387,7 +432,9 @@ A ordem importa: os comparativos dependem dos dados produzidos pelas duas etapas
 - O Safari do iOS ignora `user-scalable=no` desde o iOS 10. Lá o duplo toque deixa de dar zoom,
   mas o gesto de pinça continua funcionando.
 - A leitura automática da nota depende do serviço comunica sefaz ligado numa internet residencial
-  (decisão 15). Com ele desligado, a nota entra só pela chave ou pelo número. Os itens lidos da nota
-  entram como avulsos e não abastecem o estoque.
+  (decisão 15). Com ele desligado, a nota entra só pela chave ou pelo número, sem itens para ligar
+  ao estoque.
+- A sugestão pelo nome na conferência é uma heurística de palavras em comum. Ela erra com nomes
+  muito curtos ou genéricos, e por isso nunca é aplicada sem confirmação (decisão 16).
 - Não há gestão de grupos de mercado além da criação: renomear, reordenar e excluir ficaram fora
   do escopo inicial. Excluir um grupo pelo banco devolve os itens para a seção "Outros".

@@ -1,10 +1,19 @@
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { requireAuth } from "../lib/auth-context.js";
 import { replyWithDbError } from "../lib/db-errors.js";
 import { ErroDeConsulta, interpretarPaginaDaNota, interpretarQrCode, limparHtmlParaGuardar, type NotaLida } from "../lib/nfce.js";
-import { ERRO_NOTA_REPETIDA, salvarNotaDaCompra, validarNotaInformada } from "../lib/notas-fiscais.js";
+import {
+  carregarConferencia,
+  ERRO_NOTA_REPETIDA,
+  escolhasAutomaticas,
+  montarVinculos,
+  salvarNotaDaCompra,
+  validarNotaInformada,
+  type ResultadoDaConferencia,
+} from "../lib/notas-fiscais.js";
 import { consultarViaRelay } from "../lib/relay-sefaz.js";
+import { chaveDaDescricao } from "../lib/vinculos.js";
 
 const importSchema = z.object({
   // O texto lido do QR Code, a URL colada ou a chave de 44 digitos digitada
@@ -29,6 +38,40 @@ const notaSchema = z.object({
   // Chave de acesso, URL do QR Code ou numero da nota. Nulo ou vazio remove a nota da compra
   notaFiscal: z.string().trim().max(2000).nullable(),
 });
+
+// Quanto 1 unidade da nota vale no estoque. O teto acompanha a regra do banco
+const fatorSchema = z.number().positive().max(10000).default(1);
+
+const vinculosSchema = z.object({
+  vinculos: z
+    .array(
+      z.discriminatedUnion("action", [
+        z.object({ action: z.literal("ligar"), itemId: z.string().uuid(), stockItemId: z.string().uuid(), factor: fatorSchema }),
+        z.object({
+          action: z.literal("criar"),
+          itemId: z.string().uuid(),
+          factor: fatorSchema,
+          newItem: z.object({
+            name: z.string().trim().min(1).max(120),
+            unit: z.string().trim().min(1).max(10).default("un"),
+            groupId: z.string().uuid().nullable().optional(),
+          }),
+        }),
+        z.object({ action: z.literal("ignorar"), itemId: z.string().uuid() }),
+      ]),
+    )
+    .min(1)
+    .max(1000),
+});
+
+function responderFalhaDaConferencia(
+  request: FastifyRequest,
+  reply: FastifyReply,
+  falha: Exclude<ResultadoDaConferencia, { ok: true }>,
+) {
+  if (falha.status === "banco") return replyWithDbError(request, reply, falha.error);
+  return reply.code(falha.status).send({ error: falha.erro });
+}
 
 export async function fiscalNotesRoutes(app: FastifyInstance) {
   app.post(
@@ -135,18 +178,51 @@ export async function fiscalNotesRoutes(app: FastifyInstance) {
 
       if (error) return replyWithDbError(request, reply, error, { "23505": "Esta nota já foi registrada" });
 
+      // Os itens que a familia ja ligou em notas anteriores entram no estoque sem perguntar. A
+      // compra ja foi registrada, entao uma falha aqui nao derruba a importacao, e os itens ficam
+      // pendentes para a conferencia
+      let noteId: string | null = null;
+      let vinculos: { automaticos: number; pendentes: number } | null = null;
+      if (status === "importada") {
+        const carregada = await carregarConferencia(ctx.supabase, familyId, { purchaseId });
+        if (carregada.ok) {
+          const { itens } = carregada.conferencia;
+          noteId = carregada.conferencia.noteId;
+          const pendentes = itens.filter((i) => i.situacao === "pendente").length;
+          const automaticas = escolhasAutomaticas(itens);
+          vinculos = { automaticos: 0, pendentes };
+
+          if (automaticas.length > 0) {
+            const { data: ligados, error: erroLigar } = await ctx.supabase.rpc("ligar_itens_da_nota", {
+              p_purchase_id: purchaseId,
+              p_links: montarVinculos(itens, automaticas),
+            });
+            if (erroLigar) {
+              request.log.error({ err: erroLigar, purchaseId }, "falha ao ligar sozinho os itens da nota");
+            } else {
+              vinculos = { automaticos: ligados ?? 0, pendentes: pendentes - automaticas.length };
+            }
+          }
+        } else {
+          request.log.error({ falha: carregada, purchaseId }, "falha ao carregar a conferencia da nota importada");
+        }
+      }
+
       return reply.code(201).send({
         purchaseId,
+        noteId,
         status,
         itens: nota?.items.length ?? 0,
         totalValue: nota?.totalValue ?? null,
+        vinculos,
       });
     },
   );
 
   // Para quando a pessoa leu o cupom errado. A compra nasceu da leitura da nota, entao sai junto com ela, e o
   // cascade leva itens, rateio e historico do valor. Diferente da exclusao comum de compra, aqui a
-  // compra finalizada pode sair, porque itens vindos da nota nao abastecem o estoque
+  // compra finalizada pode sair, porque a funcao do banco tira do estoque, na mesma transacao, o que
+  // os itens ligados somaram
   app.delete("/families/:familyId/fiscal-notes/:noteId", async (request, reply) => {
     const ctx = await requireAuth(request, reply);
     if (!ctx) return;
@@ -164,30 +240,77 @@ export async function fiscalNotesRoutes(app: FastifyInstance) {
       return reply.code(400).send({ error: "Para tirar a nota desta compra, use Editar e Remover nota" });
     }
 
-    // Defesa caso um item do estoque passe a ser associado a compra no futuro. Excluir aqui deixaria
-    // o estoque com uma entrada que nao existe mais
-    const { count, error: erroItens } = await ctx.supabase
-      .from("purchase_items")
-      .select("id", { count: "exact", head: true })
-      .eq("purchase_id", nota.purchase_id)
-      .not("stock_item_id", "is", null);
-    if (erroItens) return replyWithDbError(request, reply, erroItens);
-    if (count) {
-      return reply.code(409).send({ error: "Esta compra já alimentou o estoque e não pode ser excluída" });
-    }
-
-    const { data: removidas, error } = await ctx.supabase
-      .from("purchases")
-      .delete()
-      .eq("family_id", familyId)
-      .eq("id", nota.purchase_id)
-      .select("id");
-    if (error) return replyWithDbError(request, reply, error);
-    // O RLS nao da erro quando bloqueia um delete, so nao apaga nada
-    if (!removidas || removidas.length === 0) {
-      return reply.code(403).send({ error: "Você não tem permissão para excluir esta nota" });
+    const { error } = await ctx.supabase.rpc("excluir_nota_importada", { p_note_id: noteId });
+    if (error) {
+      return replyWithDbError(request, reply, error, { "42501": "Você não tem permissão para excluir esta nota" });
     }
     return reply.send({ ok: true });
+  });
+
+  // Conferencia dos itens da nota com o estoque, logo depois da leitura ou mais tarde pelo detalhe
+  app.get("/families/:familyId/fiscal-notes/:noteId/links", async (request, reply) => {
+    const ctx = await requireAuth(request, reply);
+    if (!ctx) return;
+    const { familyId, noteId } = request.params as { familyId: string; noteId: string };
+
+    const carregada = await carregarConferencia(ctx.supabase, familyId, { noteId });
+    if (!carregada.ok) return responderFalhaDaConferencia(request, reply, carregada);
+    return reply.send(carregada.conferencia);
+  });
+
+  app.post("/families/:familyId/fiscal-notes/:noteId/links", async (request, reply) => {
+    const ctx = await requireAuth(request, reply);
+    if (!ctx) return;
+    const { familyId, noteId } = request.params as { familyId: string; noteId: string };
+
+    const parsed = vinculosSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: "Dados inválidos" });
+    }
+
+    // Tambem confirma que a nota e desta familia e foi importada antes de qualquer escrita
+    const carregada = await carregarConferencia(ctx.supabase, familyId, { noteId });
+    if (!carregada.ok) return responderFalhaDaConferencia(request, reply, carregada);
+    const { conferencia } = carregada;
+
+    const daNota = new Set(conferencia.itens.map((i) => i.id));
+    const escolhidos = new Set(parsed.data.vinculos.map((v) => v.itemId));
+    const algumDeFora = parsed.data.vinculos.some((v) => !daNota.has(v.itemId));
+    if (algumDeFora || escolhidos.size !== parsed.data.vinculos.length) {
+      return reply.code(400).send({ error: "Item não pertence a esta nota" });
+    }
+
+    const { data: ligados, error } = await ctx.supabase.rpc("ligar_itens_da_nota", {
+      p_purchase_id: conferencia.purchaseId,
+      p_links: montarVinculos(conferencia.itens, parsed.data.vinculos),
+    });
+    if (error) return replyWithDbError(request, reply, error, { "23514": "Fator inválido para este item" });
+
+    const atualizada = await carregarConferencia(ctx.supabase, familyId, { noteId });
+    if (!atualizada.ok) return responderFalhaDaConferencia(request, reply, atualizada);
+    return reply.send({ ligados: ligados ?? 0, ...atualizada.conferencia });
+  });
+
+  // Desfaz o item ligado ao produto errado, tirando do estoque o que ele somou e esquecendo o vinculo
+  app.delete("/families/:familyId/fiscal-notes/:noteId/links/:itemId", async (request, reply) => {
+    const ctx = await requireAuth(request, reply);
+    if (!ctx) return;
+    const { familyId, noteId, itemId } = request.params as { familyId: string; noteId: string; itemId: string };
+
+    const carregada = await carregarConferencia(ctx.supabase, familyId, { noteId });
+    if (!carregada.ok) return responderFalhaDaConferencia(request, reply, carregada);
+    const item = carregada.conferencia.itens.find((i) => i.id === itemId);
+    if (!item) return reply.code(400).send({ error: "Item não pertence a esta nota" });
+
+    const { error } = await ctx.supabase.rpc("desfazer_vinculo_do_item", {
+      p_item_id: item.id,
+      p_description_key: chaveDaDescricao(item.itemName),
+    });
+    if (error) return replyWithDbError(request, reply, error);
+
+    const atualizada = await carregarConferencia(ctx.supabase, familyId, { noteId });
+    if (!atualizada.ok) return responderFalhaDaConferencia(request, reply, atualizada);
+    return reply.send(atualizada.conferencia);
   });
 
   // A pagina original fica fora do detalhe da compra porque pesa dezenas de KB e so e usada quando
@@ -223,13 +346,20 @@ export async function fiscalNotesRoutes(app: FastifyInstance) {
     }
 
     // Garante que a compra e desta familia antes de pendurar a nota nela
-    const { error: erroCompra } = await ctx.supabase
+    const { data: compra, error: erroCompra } = await ctx.supabase
       .from("purchases")
-      .select("id")
+      .select("id, fiscal_notes(status)")
       .eq("family_id", familyId)
       .eq("id", purchaseId)
       .single();
     if (erroCompra) return replyWithDbError(request, reply, erroCompra, { PGRST116: "Compra não encontrada" });
+
+    // A nota lida pelo QR Code pode ter itens ligados que ja somaram no estoque. Trocar ou remover a
+    // nota por aqui apagaria a nota sem desfazer essa entrada, entao ela so sai pela exclusao, que desfaz
+    const notaAtual = Array.isArray(compra.fiscal_notes) ? compra.fiscal_notes[0] : compra.fiscal_notes;
+    if (notaAtual?.status === "importada") {
+      return reply.code(400).send({ error: "Esta nota foi lida pelo QR Code. Para tirá-la, use Excluir no cartão da nota, que leva a compra junto" });
+    }
 
     const validacao = await validarNotaInformada(ctx.supabase, familyId, parsed.data.notaFiscal, purchaseId);
     if (!validacao.ok) return reply.code(validacao.status).send({ error: validacao.erro });

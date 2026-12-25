@@ -110,14 +110,66 @@ export type PurchaseItem = {
   unit?: string | null;
   total_price?: number | null;
   product_code?: string | null;
+  /**
+   * Quanto 1 unidade da nota vale no estoque, so nos itens ligados pela conferencia da nota. Os
+   * opcionais deste tipo chegam ausentes numa compra guardada no aparelho antes desta versao
+   */
+  stock_factor?: number | null;
+  /** Item da nota que a familia decidiu nao controlar no estoque */
+  stock_ignored?: boolean;
   group_id: string | null;
   stock_groups: StockGroup | null;
   stock_items: {
+    name?: string;
     unit: string;
     ideal_quantity: number;
     current_quantity: number;
     stock_groups: StockGroup | null;
   } | null;
+};
+
+/** Destino sugerido para o item da nota. O que vem de vinculo aprendido e certo; o pelo nome e palpite */
+export type SugestaoDeVinculo =
+  | { origem: "vinculo"; acao: "ligar"; stockItemId: string; factor: number }
+  | { origem: "vinculo"; acao: "ignorar" }
+  | { origem: "nome"; acao: "ligar"; stockItemId: string; factor: 1 };
+
+export type ItemDaConferencia = {
+  id: string;
+  itemName: string;
+  quantity: number;
+  unit: string | null;
+  unitPrice: number | null;
+  totalPrice: number | null;
+  productCode: string | null;
+  situacao: "pendente" | "ligado" | "ignorado";
+  stockItemId: string | null;
+  stockItemName: string | null;
+  stockFactor: number | null;
+  /** So nos itens pendentes */
+  sugestao: SugestaoDeVinculo | null;
+};
+
+export type ItemDoEstoqueResumido = { id: string; name: string; unit: string; groupId: string | null };
+
+/** Itens de uma nota importada com o destino de cada um no estoque */
+export type ConferenciaDaNota = {
+  noteId: string;
+  purchaseId: string;
+  issuerName: string | null;
+  itens: ItemDaConferencia[];
+  estoque: ItemDoEstoqueResumido[];
+};
+
+export type ResultadoDaImportacao = {
+  purchaseId: string;
+  /** Nulo quando a nota entrou so pela chave */
+  noteId: string | null;
+  status: "importada" | "so_chave";
+  itens: number;
+  totalValue: number | null;
+  /** Quantos itens entraram no estoque pelo vinculo aprendido e quantos ainda pedem conferencia */
+  vinculos: { automaticos: number; pendentes: number } | null;
 };
 
 export type PurchaseSplit = {
@@ -185,3 +237,4 @@ export type Person = {
   linked_member_id: string | null;
   created_at: string;
 };
+
