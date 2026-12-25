@@ -17,6 +17,7 @@ import {
   siglaDaUf,
   unidadeLegivel,
 } from "@/lib/nota-fiscal";
+import { useEhTitular } from "@/lib/session";
 import type { FiscalNote, PurchaseItem } from "@/lib/types";
 import { CampoNotaFiscal } from "@/components/campo-nota-fiscal";
 import { ConferirItensDialog } from "@/components/conferir-itens";
@@ -32,6 +33,7 @@ export function NotaFiscalCard({
   purchaseId,
   nota,
   itens,
+  bloqueado = false,
   onAlterada,
   onExcluida,
 }: {
@@ -39,53 +41,75 @@ export function NotaFiscalCard({
   purchaseId: string;
   nota: FiscalNote | null;
   itens: PurchaseItem[];
+  /** Com alteracoes da compra ainda na fila offline, excluir ou tirar a nota espera a sincronizacao */
+  bloqueado?: boolean;
   onAlterada: () => void;
   onExcluida: () => void;
 }) {
   if (nota?.status === "importada") {
-    return <NotaImportadaCard familyId={familyId} nota={nota} itens={itens} onAlterada={onAlterada} onExcluida={onExcluida} />;
+    return (
+      <NotaImportadaCard familyId={familyId} nota={nota} itens={itens} bloqueado={bloqueado} onAlterada={onAlterada} onExcluida={onExcluida} />
+    );
   }
   return <NotaInformadaCard familyId={familyId} purchaseId={purchaseId} nota={nota} onAlterada={onAlterada} />;
 }
 
 /**
  * Nota lida pelo QR Code, com os itens, a pagina original da SEFAZ, o download, a conferencia dos
- * itens com o estoque e a exclusao
+ * itens com o estoque e, para o titular, a exclusao e a retirada da nota da compra
  */
 function NotaImportadaCard({
   familyId,
   nota,
   itens,
+  bloqueado,
   onAlterada,
   onExcluida,
 }: {
   familyId: string;
   nota: FiscalNote;
   itens: PurchaseItem[];
+  bloqueado: boolean;
   onAlterada: () => void;
   onExcluida: () => void;
 }) {
+  const ehTitular = useEhTitular();
   const [aberta, setAberta] = useState(false);
   const [baixando, setBaixando] = useState(false);
   const [gerandoPdf, setGerandoPdf] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
-  const [confirmandoExclusao, setConfirmandoExclusao] = useState(false);
-  const [excluindo, setExcluindo] = useState(false);
+  const [confirmando, setConfirmando] = useState<"excluir" | "tirar" | null>(null);
+  const [enviando, setEnviando] = useState(false);
   const [conferindo, setConferindo] = useState(false);
 
   const pendentes = itens.filter((i) => !i.stock_item_id && !i.stock_ignored).length;
   const conferidos = itens.length - pendentes;
-  const somouNoEstoque = itens.some((i) => i.stock_item_id && i.stock_factor);
+  const somouNoEstoque = itens.some((i) => i.stock_item_id && (i.stock_added ?? i.stock_factor));
 
   async function excluir() {
     setErro(null);
-    setExcluindo(true);
+    setEnviando(true);
     try {
       await api(`/families/${familyId}/fiscal-notes/${nota.id}`, { method: "DELETE" });
       onExcluida();
     } catch (err) {
       setErro(err instanceof ApiError ? err.message : "Sem conexão. Excluir a nota precisa de internet.");
-      setExcluindo(false);
+      setEnviando(false);
+    }
+  }
+
+  // A compra fica, entao o card volta a ser o de nota informada depois de recarregar
+  async function tirarDaCompra() {
+    setErro(null);
+    setEnviando(true);
+    try {
+      await api(`/families/${familyId}/fiscal-notes/${nota.id}/detach`, { method: "POST" });
+      setConfirmando(null);
+      onAlterada();
+    } catch (err) {
+      setErro(err instanceof ApiError ? err.message : "Sem conexão. Corrigir a compra precisa de internet.");
+    } finally {
+      setEnviando(false);
     }
   }
 
@@ -143,7 +167,7 @@ function NotaImportadaCard({
 
       {erro ? <div className="mt-3"><Alert>{erro}</Alert></div> : null}
 
-      {confirmandoExclusao ? (
+      {confirmando === "excluir" ? (
         // Confirmacao no proprio card, porque excluir leva a compra junto e nao tem como desfazer
         <div className="mt-3 flex flex-col gap-3 rounded-xl border border-red-200 bg-red-50 p-3">
           <p className="text-sm text-red-800">
@@ -152,11 +176,27 @@ function NotaImportadaCard({
             {somouNoEstoque ? " O que ela somou no estoque será retirado." : ""} Não dá para desfazer.
           </p>
           <div className="flex flex-wrap justify-end gap-2">
-            <Button size="sm" variant="ghost" onClick={() => setConfirmandoExclusao(false)} disabled={excluindo}>
+            <Button size="sm" variant="ghost" onClick={() => setConfirmando(null)} disabled={enviando}>
               Manter
             </Button>
-            <Button size="sm" variant="danger" onClick={excluir} loading={excluindo}>
+            <Button size="sm" variant="danger" onClick={excluir} loading={enviando}>
               Excluir nota e compra
+            </Button>
+          </div>
+        </div>
+      ) : confirmando === "tirar" ? (
+        <div className="mt-3 flex flex-col gap-3 rounded-xl border border-red-200 bg-red-50 p-3">
+          <p className="text-sm text-red-800">
+            Tirar esta nota da compra? {itens.length === 1 ? "O item que veio dela sai" : `Os ${itens.length} itens que vieram dela saem`} da compra
+            {somouNoEstoque ? ", e o que eles somaram no estoque será retirado" : ""}. A compra continua com a data e o valor atuais, que você
+            pode corrigir depois. A forma de pagamento e o nome da loja, que vieram da nota, serão apagados.
+          </p>
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button size="sm" variant="ghost" onClick={() => setConfirmando(null)} disabled={enviando}>
+              Manter
+            </Button>
+            <Button size="sm" variant="danger" onClick={tirarDaCompra} loading={enviando}>
+              Tirar a nota
             </Button>
           </div>
         </div>
@@ -177,9 +217,33 @@ function NotaImportadaCard({
               Itens no estoque
             </Button>
           ) : null}
-          <Button size="sm" variant="ghost" className="ml-auto text-red-700 hover:bg-red-50" onClick={() => setConfirmandoExclusao(true)}>
-            Excluir
-          </Button>
+          {/* So o titular, que responde pelo estoque, desfaz o que a nota trouxe */}
+          {ehTitular ? (
+            <>
+              <Button
+                size="sm"
+                variant="ghost"
+                className="ml-auto text-red-700 hover:bg-red-50"
+                onClick={() => setConfirmando("tirar")}
+                disabled={bloqueado}
+                title={bloqueado ? "Espere a sincronização terminar" : undefined}
+              >
+                Esta nota não é desta compra
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                className="text-red-700 hover:bg-red-50"
+                onClick={() => setConfirmando("excluir")}
+                disabled={bloqueado}
+                title={bloqueado ? "Espere a sincronização terminar" : undefined}
+              >
+                Excluir
+              </Button>
+            </>
+          ) : (
+            <span className="ml-auto self-center text-xs text-muted">Só o titular da família corrige compras finalizadas.</span>
+          )}
         </div>
       )}
 

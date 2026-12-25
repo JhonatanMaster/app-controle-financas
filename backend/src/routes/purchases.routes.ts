@@ -5,6 +5,7 @@ import { requireAuth } from "../lib/auth-context.js";
 import { replyWithDbError } from "../lib/db-errors.js";
 import { groupBelongsToFamily } from "../lib/stock-groups.js";
 import { ERRO_NOTA_REPETIDA, salvarNotaDaCompra, validarNotaInformada } from "../lib/notas-fiscais.js";
+import { adicionarItemSchema, corrigirDataSchema, corrigirItemSchema, paraCorrecaoDoItem } from "../lib/correcoes.js";
 
 // Chave de acesso, URL do QR Code ou numero da nota, opcional ao registrar e ao finalizar
 const notaFiscalOpcional = z.string().trim().max(2000).optional();
@@ -77,6 +78,31 @@ async function recusouItemDeCompraFinalizada(
   return false;
 }
 
+const ERRO_SO_TITULAR = { "42501": "Somente o titular da família pode corrigir compras finalizadas" };
+
+type ResultadoDaCorrecao = { item?: unknown; ajuste: unknown };
+
+/**
+ * Confere que a compra e da familia da URL antes de chamar uma funcao de correcao. Elas rodam como
+ * security definer e achariam tambem a compra de outra casa de que a pessoa participa.
+ *
+ * @returns true quando a resposta ja foi enviada e a rota deve parar.
+ */
+async function recusouCompraDeOutraFamilia(
+  request: FastifyRequest,
+  reply: FastifyReply,
+  supabase: SupabaseClient,
+  familyId: string,
+  purchaseId: string,
+): Promise<boolean> {
+  const { error } = await supabase.from("purchases").select("id").eq("family_id", familyId).eq("id", purchaseId).single();
+  if (error) {
+    replyWithDbError(request, reply, error, { PGRST116: "Compra não encontrada" });
+    return true;
+  }
+  return false;
+}
+
 const dateRangeSchema = z.object({
   from: z.string().date().optional(),
   to: z.string().date().optional(),
@@ -125,11 +151,12 @@ export async function purchasesRoutes(app: FastifyInstance) {
     const { data, error } = await ctx.supabase
       .from("purchases")
       .select(
-        "*, purchase_items(id, stock_item_id, item_name, quantity, unit, unit_price, total_price, product_code, stock_factor, stock_ignored, group_id, stock_groups(id, name, sort_order), stock_items(name, unit, ideal_quantity, current_quantity, stock_groups(id, name, sort_order))), purchase_splits(id, person_id, amount, people(name)), purchase_value_changes(id, old_value, new_value, changed_by_name, changed_at), fiscal_notes(id, access_key, model, status, uf_code, series, number, issuer_name, issuer_cnpj, issuer_address, issued_at, total_value, discount_value, items_count, payments, authorization_protocol, consultation_url, created_at)",
+        "*, purchase_items(id, stock_item_id, item_name, quantity, unit, unit_price, total_price, product_code, stock_factor, stock_ignored, stock_added, group_id, stock_groups(id, name, sort_order), stock_items(name, unit, ideal_quantity, current_quantity, stock_groups(id, name, sort_order))), purchase_splits(id, person_id, amount, people(name)), purchase_value_changes(id, old_value, new_value, changed_by_name, changed_at), purchase_corrections(id, kind, before, after, stock_change, corrected_by_name, corrected_at), fiscal_notes(id, access_key, model, status, uf_code, series, number, issuer_name, issuer_cnpj, issuer_address, issued_at, total_value, discount_value, items_count, payments, authorization_protocol, consultation_url, created_at)",
       )
       .eq("id", purchaseId)
       .order("item_name", { referencedTable: "purchase_items", ascending: true })
       .order("changed_at", { referencedTable: "purchase_value_changes", ascending: false })
+      .order("corrected_at", { referencedTable: "purchase_corrections", ascending: false })
       .single();
 
     if (error) return replyWithDbError(request, reply, error);
@@ -297,6 +324,89 @@ export async function purchasesRoutes(app: FastifyInstance) {
     return reply.send({ ok: true });
   });
 
+  // ========== Correcoes do titular
+  //
+  // Caminho separado de /items de proposito. A fila offline usa /items para o carrinho, e uma
+  // correcao de compra finalizada nunca pode ficar na fila, porque esbarra na permissao do titular
+  // e mexe no estoque, e a pessoa precisa saber na hora se deu certo.
+
+  app.patch("/families/:familyId/purchases/:purchaseId/finalized-items/:itemId", async (request, reply) => {
+    const ctx = await requireAuth(request, reply);
+    if (!ctx) return;
+    const { familyId, purchaseId, itemId } = request.params as { familyId: string; purchaseId: string; itemId: string };
+
+    const parsed = corrigirItemSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: "Dados inválidos" });
+    }
+
+    if (await recusouCompraDeOutraFamilia(request, reply, ctx.supabase, familyId, purchaseId)) return;
+
+    const { data, error } = await ctx.supabase.rpc("corrigir_item_da_compra", paraCorrecaoDoItem(purchaseId, itemId, parsed.data));
+    if (error) return replyWithDbError(request, reply, error, ERRO_SO_TITULAR);
+    const resultado = data as ResultadoDaCorrecao;
+    return reply.send({ item: resultado.item, ajusteDoEstoque: resultado.ajuste });
+  });
+
+  app.delete("/families/:familyId/purchases/:purchaseId/finalized-items/:itemId", async (request, reply) => {
+    const ctx = await requireAuth(request, reply);
+    if (!ctx) return;
+    const { familyId, purchaseId, itemId } = request.params as { familyId: string; purchaseId: string; itemId: string };
+
+    if (await recusouCompraDeOutraFamilia(request, reply, ctx.supabase, familyId, purchaseId)) return;
+
+    const { data, error } = await ctx.supabase.rpc("remover_item_da_compra", { p_purchase_id: purchaseId, p_item_id: itemId });
+    if (error) return replyWithDbError(request, reply, error, ERRO_SO_TITULAR);
+    return reply.send({ ok: true, ajusteDoEstoque: (data as ResultadoDaCorrecao).ajuste });
+  });
+
+  app.post("/families/:familyId/purchases/:purchaseId/finalized-items", async (request, reply) => {
+    const ctx = await requireAuth(request, reply);
+    if (!ctx) return;
+    const { familyId, purchaseId } = request.params as { familyId: string; purchaseId: string };
+
+    const parsed = adicionarItemSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: "Dados inválidos" });
+    }
+    const body = parsed.data;
+
+    if (await recusouCompraDeOutraFamilia(request, reply, ctx.supabase, familyId, purchaseId)) return;
+
+    const { data, error } = await ctx.supabase.rpc("adicionar_item_na_compra", {
+      p_purchase_id: purchaseId,
+      p_stock_item_id: body.stockItemId ?? null,
+      p_item_name: body.itemName ?? null,
+      p_quantity: body.quantity,
+      p_unit_price: body.unitPrice ?? null,
+      p_group_id: body.groupId ?? null,
+      p_item_id: body.id ?? null,
+    });
+    if (error) return replyWithDbError(request, reply, error, ERRO_SO_TITULAR);
+    const resultado = data as ResultadoDaCorrecao;
+    return reply.code(201).send({ item: resultado.item, ajusteDoEstoque: resultado.ajuste });
+  });
+
+  app.patch("/families/:familyId/purchases/:purchaseId/date", async (request, reply) => {
+    const ctx = await requireAuth(request, reply);
+    if (!ctx) return;
+    const { familyId, purchaseId } = request.params as { familyId: string; purchaseId: string };
+
+    const parsed = corrigirDataSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: "Data inválida" });
+    }
+
+    if (await recusouCompraDeOutraFamilia(request, reply, ctx.supabase, familyId, purchaseId)) return;
+
+    const { data, error } = await ctx.supabase.rpc("corrigir_data_da_compra", {
+      p_purchase_id: purchaseId,
+      p_date: parsed.data.purchaseDate,
+    });
+    if (error) return replyWithDbError(request, reply, error, ERRO_SO_TITULAR);
+    return reply.send({ purchase: data });
+  });
+
   // Passou no caixa. Com valor fica definido, sem valor fica pendente para adicionar depois.
   // O trigger no banco incrementa o estoque quando finalized_at e preenchido.
   app.post("/families/:familyId/purchases/:purchaseId/finalize", async (request, reply) => {
@@ -381,20 +491,34 @@ export async function purchasesRoutes(app: FastifyInstance) {
     return reply.send({ purchase: data });
   });
 
+  // A compra aberta e cancelada por qualquer membro. A finalizada ja somou no estoque, entao so o
+  // titular exclui, pela funcao do banco que desfaz o estoque e registra a exclusao
   app.delete("/families/:familyId/purchases/:purchaseId", async (request, reply) => {
     const ctx = await requireAuth(request, reply);
     if (!ctx) return;
-    const { purchaseId } = request.params as { familyId: string; purchaseId: string };
+    const { familyId, purchaseId } = request.params as { familyId: string; purchaseId: string };
 
     const { data: current } = await ctx.supabase
       .from("purchases")
-      .select("finalized_at")
+      .select("finalized_at, family_id")
       .eq("id", purchaseId)
       .single();
 
     if (current?.finalized_at) {
-      return reply.code(409).send({ error: "Compra finalizada já alimentou o estoque e não pode ser excluída" });
+      if (current.family_id !== familyId) return reply.code(404).send({ error: "Compra não encontrada" });
+      const { error } = await ctx.supabase.rpc("excluir_compra", { p_purchase_id: purchaseId });
+      if (error) {
+        return replyWithDbError(request, reply, error, { "42501": "Somente o titular da família pode excluir uma compra finalizada" });
+      }
+      return reply.send({ ok: true });
     }
+
+    // Os itens saem antes da compra, cada um na mesma ordem de travas da edicao de item, que trava o
+    // item e depois a compra. Apagar so a compra levaria os itens pelo cascade depois de travar a
+    // compra, e um ajuste de quantidade no mesmo instante ficaria esperando o cancelamento e vice versa.
+    // Se a compra foi finalizada nesse meio tempo, a trava dos itens recusa e nada e apagado
+    const { error: erroItens } = await ctx.supabase.from("purchase_items").delete().eq("purchase_id", purchaseId);
+    if (erroItens) return replyWithDbError(request, reply, erroItens);
 
     const { error } = await ctx.supabase.from("purchases").delete().eq("id", purchaseId);
     if (error) return replyWithDbError(request, reply, error);

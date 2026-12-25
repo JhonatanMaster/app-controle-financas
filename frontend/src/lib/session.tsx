@@ -126,3 +126,12 @@ export function useSession() {
   if (!ctx) throw new Error("useSession precisa estar dentro de SessionProvider");
   return ctx;
 }
+
+/**
+ * Se quem usa o app e titular da familia escolhida. Serve so para mostrar ou esconder acoes, porque
+ * a API e o banco conferem de novo.
+ */
+export function useEhTitular() {
+  const { family } = useSession();
+  return family?.role === "titular";
+}

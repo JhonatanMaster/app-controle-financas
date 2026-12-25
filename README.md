@@ -244,7 +244,8 @@ O raciocínio por trás de cada escolha, incluindo as alternativas descartadas, 
 | `people` | Pessoas do rateio, com ou sem login |
 | `stock_groups` | Seções do mercado, na ordem em que se percorre as gôndolas |
 | `stock_items`, `stock_consumption_events` | Itens da despensa e registro de consumo |
-| `purchases`, `purchase_items`, `purchase_splits` | Compras, itens do carrinho e rateio |
+| `purchases`, `purchase_items`, `purchase_splits` | Compras, itens do carrinho (com quanto cada um somou no estoque) e rateio |
+| `purchase_corrections` | Histórico das correções do titular numa compra finalizada |
 | `fiscal_notes` | Nota fiscal da compra, lida pelo QR Code ou informada pela chave ou pelo número |
 | `product_links` | Vínculo aprendido entre o produto da nota (loja e código, ou descrição) e o item do estoque |
 | `bill_categories`, `bills`, `bill_splits` | Contas da casa e rateio (próxima fase) |
@@ -306,7 +307,7 @@ Nota fiscal na compra e itens da nota no estoque.
   SEFAZ
 - Nota informada à mão pela chave de acesso ou só pelo número, na compra avulsa, ao finalizar ou
   depois, com "Ver na SEFAZ", botão para copiar a chave e aceite do link do QR Code colado no campo
-- Exclusão da nota lida por engano, levando a compra junto
+- Exclusão da nota lida por engano, levando a compra junto, só pelo titular
 - Itens da nota ligados ao estoque, com conferência logo depois da leitura ou mais tarde pelo
   detalhe da compra: ligar a um item da despensa, criar um item novo (reaproveitando o que já tem o
   mesmo nome), ignorar sempre ou decidir depois
@@ -324,6 +325,16 @@ Nota fiscal na compra e itens da nota no estoque.
 - Correção: o mesmo item do estoque em duas linhas do carrinho passou a somar as duas quantidades
   ao finalizar, e a API deixou de aceitar adicionar, alterar ou remover item de compra já
   finalizada
+- Correções do titular numa compra finalizada: corrigir quantidade e preço de um item (e o nome,
+  se a compra não veio de nota lida pelo QR Code), remover item, adicionar item esquecido em
+  compra sem nota lida, corrigir a data e excluir a compra registrada por engano. O estoque sobe ou
+  desce só pela diferença, sem ficar negativo, e cada correção fica no histórico de correções da
+  compra, com o autor e o horário
+- "Esta nota não é desta compra": o titular tira a nota lida na compra errada, com os itens que
+  vieram dela, e a compra fica com a data, o valor e o rateio
+- A compra finalizada passou a ser protegida no banco: ninguém altera os itens, reabre, troca a
+  data ou apaga a compra finalizada fora das correções do titular, nem mesmo chamando o banco
+  direto
 
 ### 1.3.0
 

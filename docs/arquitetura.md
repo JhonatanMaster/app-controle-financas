@@ -67,15 +67,32 @@ Três regras não podem ficar inconsistentes em hipótese alguma, então são tr
 - Registrar consumo decrementa o estoque, e o check constraint impede que ele fique negativo.
 - Finalizar uma compra incrementa o estoque **uma única vez**, na transição de `finalized_at`
   de nulo para preenchido. Editar o valor depois não soma de novo. O mesmo item em duas linhas do
-  carrinho soma as duas, e a API recusa adicionar, alterar ou remover item de compra já
-  finalizada, que deixaria o estoque diferente do que a compra registra. A recusa usa 422, e não
-  409, porque a fila offline trata 409 como "já aplicado" e descarta a operação sem avisar; com 422
-  ela aparece no aviso de sincronização.
-- O item da nota fiscal ligado ao estoque soma **uma única vez**, e excluir a nota ou desfazer o
-  vínculo tira o que ele somou. A nota já nasce finalizada, então o trigger da finalização não
-  vale para ela, e quem soma é a função `ligar_itens_da_nota`, que trava cada item e pula o que já
-  foi ligado. `excluir_nota_importada` e `desfazer_vinculo_do_item` descontam na mesma transação,
-  sem deixar o estoque negativo, porque parte do que entrou pode já ter sido consumida.
+  carrinho soma as duas, e só entram itens do estoque da própria família. Enquanto a compra está
+  aberta, cada linha ligada ao estoque anota em `purchase_items.stock_added` a própria quantidade,
+  que é o que a finalização vai somar por ela; a anotação é feita por um trigger do próprio item, e
+  não pela finalização (ver a ordem das travas na decisão 18). O momento da finalização é gravado
+  com o relógio do banco, o mesmo do `created_at` dos itens.
+- **A compra finalizada não muda pelo caminho comum.** Um trigger em `purchase_items` recusa
+  adicionar, alterar ou remover item de compra finalizada, e outro em `purchases` recusa apagar a
+  compra finalizada, reabri-la (mexer em `finalized_at` já preenchido), trocar a família ou a data.
+  As travas valem para quem chega como `authenticated` ou `anon`, inclusive direto pelo PostgREST,
+  e ficam de fora os papéis administrativos e as funções `security definer` das correções do
+  titular (decisão 18). A única exceção são as colunas do vínculo (`stock_item_id`, `stock_factor`,
+  `stock_ignored`, `stock_added`) em compra com nota lida pelo QR Code, que a conferência liga e
+  desfaz depois da importação. Por isso a nota importada só entra junto com a compra que ela cria,
+  ainda aberta, e o RLS recusa pendurá-la numa compra digitada já finalizada. A trava lê a compra
+  com `FOR SHARE`, então um item adicionado no instante da finalização espera a finalização
+  terminar e é recusado, em vez de entrar sem somar.
+  A API confere antes e responde 422, e não 409, porque a fila offline trata 409 como "já
+  aplicado" e descarta a operação sem avisar; com 422 ela aparece no aviso de sincronização.
+- O item da nota fiscal ligado ao estoque soma **uma única vez**, e desfazer o vínculo tira o que
+  ele somou. A compra da nota nasce aberta dentro de `importar_nota_fiscal` e é finalizada no fim,
+  sem nenhum item ligado, então o trigger da finalização não soma nada por ela, e quem soma é a
+  função `ligar_itens_da_nota`, que trava cada item, pula o que já foi ligado e anota `stock_added`.
+  `desfazer_vinculo_do_item` desconta essa anotação na mesma transação, sem deixar o estoque
+  negativo, porque parte do que entrou pode já ter sido consumida.
+- Só o titular exclui uma compra finalizada ou a nota lida pelo QR Code, e a exclusão desconta o
+  que os itens anotaram em `stock_added` antes de apagar (decisão 18).
 - A soma do rateio nunca passa do valor total, e o status vira `fechado` sozinho quando a soma
   iguala o total. Vale nos dois sentidos: mexer no rateio e também corrigir o total, que é
   recusado se ficar abaixo do já rateado.
@@ -342,8 +359,11 @@ dado da compra: a chave de acesso ou só o número, informados na compra avulsa,
 depois, em Editar. A chave é validada pelo dígito verificador no app e na API antes de qualquer
 escrita, e pode ser lida do QR Code pela câmera, sem consultar nada. "Ver na SEFAZ" copia a chave e
 abre o portal do estado numa nova aba. As notas informadas usam os status `so_chave` e `so_numero`
-e podem ser corrigidas; as lidas pelo QR Code (`importada`) são o retrato do que a SEFAZ devolveu e
-não mudam.
+e podem ser corrigidas por qualquer membro. A nota lida pelo QR Code (`importada`) continua sendo o
+retrato do que a SEFAZ devolveu, e a linha dela em `fiscal_notes` não muda, mas o titular pode
+corrigir quantidade e preço dos itens da compra (o nome fica como a nota trouxe), tirar a nota da
+compra quando ela não é daquela compra, ou excluir a nota junto com a compra (decisão 18). Por
+isso o cupom pode mostrar uma soma dos itens diferente do total da nota depois de uma correção.
 
 ### 16. Vínculo aprendido entre o produto da nota e o item do estoque
 
@@ -371,10 +391,13 @@ primeira conferência ensina o app, e o vínculo fica em `product_links`.
   for outra.
 - **Desfazer.** O item ligado ao produto errado pode ser desfeito: sai do estoque o que ele somou, e
   o vínculo aprendido é apagado, senão a próxima nota da mesma loja repetiria o erro.
-- **`security invoker` em vez de `definer`.** As três funções (`ligar_itens_da_nota`,
-  `desfazer_vinculo_do_item`, `excluir_nota_importada`) rodam com o token do usuário, como
-  `importar_nota_fiscal`, então o RLS de cada tabela vale como numa escrita comum e nenhuma delas
-  precisa repetir a checagem de família.
+- **`security invoker` em vez de `definer`.** `ligar_itens_da_nota` e `desfazer_vinculo_do_item`
+  rodam com o token do usuário, como `importar_nota_fiscal`, então o RLS de cada tabela vale como
+  numa escrita comum e nenhuma delas precisa repetir a checagem de família. A exceção é
+  `excluir_nota_importada`, que passou a ser só do titular e virou um invólucro de `excluir_compra`,
+  `security definer` como as demais correções do titular (decisão 18).
+- **Remover não esquece.** Tirar um item, tirar a nota da compra ou excluir a compra não apaga o
+  vínculo aprendido, porque o produto continua sendo o mesmo. Só o Desfazer da conferência esquece.
 
 ### 17. Inflação da sua casa
 
@@ -399,6 +422,57 @@ de verdade ficou mais cara. A função `household_inflation` responde por item d
 - **Leitura com o token do usuário.** A função é `security invoker` e `stable`, então o RLS de
   compras e notas limita a leitura à família de quem pede.
 
+### 18. Correções do titular
+
+A nota lida pelo QR Code chega certa, mas a compra digitada à mão pode ter item, quantidade ou
+preço errado, e a nota pode ter sido lida na compra errada. Com a compra finalizada travada no
+banco (decisão 4), as correções passam por funções próprias, todas só do titular, cada uma
+registrada em `purchase_corrections`:
+
+| Função | O que faz |
+|---|---|
+| `corrigir_item_da_compra` | Corrige nome, quantidade e preço de um item. Na compra com nota importada o nome não muda, porque é a chave do vínculo aprendido. O item com total da linha recebe o total novo, informado ou recalculado |
+| `remover_item_da_compra` | Tira o item e desconta o que ele somou |
+| `adicionar_item_na_compra` | Põe um item esquecido, só em compra sem nota importada. O item do estoque soma a quantidade |
+| `remover_nota_da_compra` | "Esta nota não é desta compra". Tira a nota e todos os itens dela, desconta o estoque e apaga a forma de pagamento e o nome da loja (`notes`), que vieram da nota. Data, valor, rateio e histórico do valor ficam |
+| `corrigir_data_da_compra` | Corrige a data da compra finalizada |
+| `excluir_compra` | Desconta o estoque, guarda um retrato da compra (data, valor, loja, itens, chave da nota) e apaga; o cascade leva itens, rateio, histórico do valor e nota. `excluir_nota_importada` chama esta |
+
+- **`security definer`, com a checagem feita à mão.** A trava dos itens recusa qualquer escrita em
+  compra finalizada vinda de `authenticated`, então as funções rodam como dono das tabelas. Cada
+  uma confere sozinha, com `private.is_family_titular`, que quem chama é titular da família da
+  compra, e quem não é da família recebe `P0002` (compra não encontrada) em vez de `42501`, para não
+  descobrir que ela existe. Como o RLS não vale dentro delas, toda consulta filtra pela família da
+  compra travada, inclusive o item do estoque e o grupo informados.
+- **Bypass das travas por `current_user`.** Os triggers de proteção deixam passar quando o papel
+  corrente não é `authenticated` nem `anon`. Dentro de uma função `definer` o papel corrente é o
+  dono, o mesmo vale para o cascade de chave estrangeira e para o `service_role`, e o padrão é o de
+  `proteger_campos_do_convite` (20261004000000).
+- **Livro do estoque por item.** O estoque acompanha cada correção pelo que o item anotou em
+  `stock_added`, e não pela quantidade, que pode ter mudado. Corrigir soma ou desconta só a
+  diferença; remover, tirar a nota e excluir descontam a anotação, agregada por item do estoque,
+  sempre com piso zero. O histórico guarda o pedido e o aplicado, que diferem quando o desconto
+  pararia abaixo de zero. Item sem anotação nunca somou, e as correções também não mexem no
+  estoque por ele.
+- **Ordem das travas.** As funções de correção travam a compra, depois os itens em ordem de id,
+  depois o item do estoque, a mesma ordem de `ligar_itens_da_nota` e `desfazer_vinculo_do_item`,
+  que passaram a travar a compra com `FOR SHARE` antes dos itens. A edição comum de um item do
+  carrinho é a exceção inevitável: o Postgres trava a linha do item antes de rodar o trigger, que
+  só então trava a compra com `FOR SHARE`. Para essa ordem nunca cruzar com a de quem trava a
+  compra primeiro, nada que trava a compra escreve depois em itens de outra operação em curso: a
+  finalização só lê os itens (a anotação de `stock_added` vem do trigger do próprio item), e o
+  cancelamento de uma compra aberta apaga os itens antes da compra, em vez de deixá-los para o
+  cascade. As correções e a conferência da nota rodam em compra finalizada, onde a edição comum já
+  é recusada.
+- **Adicionar é idempotente.** O id do item adicionado nasce no aparelho. Repetir a adição com o
+  mesmo id, depois de uma resposta perdida, devolve o que já foi feito, sem criar outro item nem
+  somar o estoque de novo, mesmo que o item já tenha sido removido.
+- **Rotas próprias.** As correções de item usam `/finalized-items`, separado de `/items`, porque a
+  fila offline usa `/items` e uma correção nunca entra na fila: ela esbarra na permissão do
+  titular e mexe no estoque, e a pessoa precisa saber na hora se deu certo. Sem rede, a tela avisa
+  que corrigir precisa de internet. Com alterações da compra ainda na fila, os botões esperam a
+  sincronização terminar.
+
 ## Modelo de dados
 
 | Entidade | Papel |
@@ -409,8 +483,9 @@ de verdade ficou mais cara. A função `household_inflation` responde por item d
 | `stock_groups` | Seções do mercado com ordem de percurso |
 | `stock_items` | Itens da despensa com mínimo, ideal e quantidade atual |
 | `stock_consumption_events` | Histórico de consumo, base para os comparativos |
-| `purchases` / `purchase_items` | Compras e seus itens, de reposição ou avulsas |
+| `purchases` / `purchase_items` | Compras e seus itens, de reposição ou avulsas. `stock_added` guarda quanto cada item somou de fato no estoque |
 | `purchase_splits` | Contribuição de cada pessoa numa compra |
+| `purchase_corrections` | Histórico das correções do titular numa compra finalizada, com o antes, o depois e o que mudou no estoque. Só leitura pela API |
 | `fiscal_notes` | Nota fiscal de uma compra: lida pelo QR Code, com itens e a página da SEFAZ, ou informada pela chave ou pelo número |
 | `product_links` | Vínculo aprendido entre o produto da nota (CNPJ e código, ou descrição) e o item do estoque, com o fator ou a marca de ignorado |
 | `bill_categories` / `bills` / `bill_splits` | Contas da casa e rateio |
@@ -435,11 +510,19 @@ novo. O item criado na conferência nasce com o que foi comprado como ideal e m�
 entra na lista de compras quando zerar, até a pessoa definir quando quer repor. Excluir a nota ou
 desfazer o vínculo de um item devolve o estoque ao que era, sem passar de zero.
 
+**Correções.** Compra finalizada não muda pelo carrinho. O titular corrige quantidade e preço de
+um item (e o nome, se a compra não veio de nota lida pelo QR Code), remove item, adiciona item em
+compra sem nota importada, corrige a data, tira a nota que não é daquela compra ou exclui a compra.
+O estoque sobe ou desce só pela diferença, sem ficar negativo, e cada correção aparece no histórico
+de correções da compra, com o autor e o horário.
+
 **Rateio.** A soma das contribuições precisa fechar exatamente com o total. Compra sem valor
 definido não pode ser rateada.
 
-**Permissões.** Todo membro ativo lê e escreve os dados da família. Só o titular convida e remove
-membros.
+**Permissões.** Todo membro ativo lê e escreve os dados da família, inclusive o valor e o rateio de
+uma compra finalizada e o cancelamento de uma compra aberta. Só o titular convida e remove
+membros, corrige compra finalizada, exclui compra finalizada e exclui ou tira a nota lida pelo QR
+Code.
 
 ## Roadmap
 
@@ -463,9 +546,18 @@ A ordem importa: os comparativos dependem dos dados produzidos pelas duas etapas
   ao estoque.
 - A sugestão pelo nome na conferência é uma heurística de palavras em comum. Ela erra com nomes
   muito curtos ou genéricos, e por isso nunca é aplicada sem confirmação (decisão 16).
-- O bloqueio de item em compra finalizada mora na API, que confere a compra antes de gravar. Uma
-  finalização que aconteça entre a conferência e a gravação ainda deixa o item mudar. Fechar essa
-  corrida pede um trigger em `purchase_items`, que ficou para depois.
+- Antes da trava no banco (decisão 4), a API antiga aceitava mexer em item de compra finalizada.
+  Itens adicionados depois da finalização nunca somaram e ficaram sem `stock_added`, e quantidades
+  alteradas depois dela deixaram a anotação calculada pela quantidade atual, que pode não ser a que
+  somou. As correções do titular não mexem no estoque por item sem anotação, e o titular acerta o
+  resto pelo estoque. O backfill compara o `created_at` do item com o `finalized_at`, que vinha do
+  relógio da API, com cinco segundos de margem; um item adicionado depois da finalização dentro
+  dessa margem pode ter ficado anotado sem ter somado.
+- Na correção de item, preço vazio mantém o preço atual. Não há como apagar o preço unitário de um
+  item, só trocá-lo por outro valor.
+- Os membros continuam podendo alterar `stock_items` diretamente, como antes, e por isso as
+  colunas do vínculo em compra com nota importada ficam liberadas a eles. A trava protege a
+  compra e o histórico, não a quantidade em estoque.
 - A inflação da sua casa só enxerga produtos das notas lidas pelo QR Code e ligados ao estoque.
   Compras registradas à mão, sem nota ou só com a chave, não entram na conta (decisão 17).
 - Não há gestão de grupos de mercado além da criação: renomear, reordenar e excluir ficaram fora

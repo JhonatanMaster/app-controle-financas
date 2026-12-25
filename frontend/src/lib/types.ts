@@ -117,6 +117,11 @@ export type PurchaseItem = {
   stock_factor?: number | null;
   /** Item da nota que a familia decidiu nao controlar no estoque */
   stock_ignored?: boolean;
+  /**
+   * Quanto o item somou de fato no estoque, na unidade do estoque, ou no carrinho aberto quanto vai
+   * somar ao finalizar. Nulo quando nunca somou
+   */
+  stock_added?: number | null;
   group_id: string | null;
   stock_groups: StockGroup | null;
   stock_items: {
@@ -189,12 +194,46 @@ export type PurchaseValueChange = {
   changed_at: string;
 };
 
+/** O que uma correcao do titular fez num item do estoque. O aplicado difere do pedido quando o desconto pararia abaixo de zero */
+export type AjusteDoEstoque = {
+  stock_item_id: string;
+  name: string;
+  unit: string;
+  requested: number;
+  applied: number;
+};
+
+/** Como o item estava antes ou ficou depois de uma correcao */
+export type RetratoDoItem = {
+  item_name: string;
+  quantity: number;
+  unit: string | null;
+  unit_price: number | null;
+  total_price: number | null;
+  stock_item_id: string | null;
+};
+
+export type TipoDeCorrecao = "item_corrigido" | "item_removido" | "item_adicionado" | "nota_removida" | "compra_excluida" | "data_corrigida";
+
+/** Cada correcao que o titular fez numa compra finalizada */
+export type PurchaseCorrection = {
+  id: string;
+  kind: TipoDeCorrecao;
+  /** O retrato muda com o tipo. Item nas correcoes de item, data e nota nas demais */
+  before: (Partial<RetratoDoItem> & { purchase_date?: string; issuer_name?: string | null; items?: RetratoDoItem[] }) | null;
+  after: (Partial<RetratoDoItem> & { purchase_date?: string }) | null;
+  stock_change: AjusteDoEstoque[] | null;
+  corrected_by_name: string | null;
+  corrected_at: string;
+};
+
 export type PurchaseDetail = Omit<PurchaseSummary, "purchase_items" | "fiscal_notes"> & {
   family_id: string;
   purchase_items: PurchaseItem[];
   purchase_splits: PurchaseSplit[];
-  // Opcional porque uma compra guardada no aparelho antes desta versao chega sem o campo
+  // Opcionais porque uma compra guardada no aparelho antes desta versao chega sem os campos
   purchase_value_changes?: PurchaseValueChange[];
+  purchase_corrections?: PurchaseCorrection[];
   fiscal_notes?: Embutido<FiscalNote>;
 };
 

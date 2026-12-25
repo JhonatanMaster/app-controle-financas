@@ -7,8 +7,8 @@ type ErrorOverrides = Partial<Record<string, string>>;
  * Traduz erros do Postgres e do PostgREST em respostas HTTP.
  *
  * A mensagem crua do banco nunca chega ao cliente, porque expoe nomes de tabela,
- * constraint e detalhes de schema. A excecao e o codigo P0001, levantado pelos nossos
- * proprios triggers com texto escrito para o usuario final.
+ * constraint e detalhes de schema. A excecao sao os codigos P0001 e P0002, levantados pelos
+ * nossos proprios triggers e funcoes com texto escrito para o usuario final.
  *
  * @param overrides - Mensagens especificas da rota por codigo de erro, quando a generica
  * nao diz o suficiente (ex. qual regra de estoque foi violada).
@@ -35,6 +35,9 @@ export function replyWithDbError(
       return reply.code(404).send({ error: custom ?? "Registro não encontrado" });
     case "P0001":
       return reply.code(400).send({ error: error.message });
+    // As funcoes de correcao usam para compra, item ou nota que nao existe ou nao e da familia
+    case "P0002":
+      return reply.code(404).send({ error: error.message });
     default:
       request.log.error(error);
       return reply.code(500).send({ error: "Erro interno" });

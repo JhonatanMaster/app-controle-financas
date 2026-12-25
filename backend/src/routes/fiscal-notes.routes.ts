@@ -1,4 +1,5 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 import { requireAuth } from "../lib/auth-context.js";
 import { replyWithDbError } from "../lib/db-errors.js";
@@ -63,6 +64,36 @@ const vinculosSchema = z.object({
     .min(1)
     .max(1000),
 });
+
+/**
+ * Confere que a nota e desta familia e foi lida pelo QR Code. A nota informada a mao fica numa compra
+ * registrada pela pessoa, e sai pelo editar sem levar nada junto.
+ *
+ * @returns true quando a resposta ja foi enviada e a rota deve parar.
+ */
+async function recusouNotaQueNaoFoiImportada(
+  request: FastifyRequest,
+  reply: FastifyReply,
+  supabase: SupabaseClient,
+  familyId: string,
+  noteId: string,
+): Promise<boolean> {
+  const { data: nota, error } = await supabase
+    .from("fiscal_notes")
+    .select("status")
+    .eq("family_id", familyId)
+    .eq("id", noteId)
+    .single();
+  if (error) {
+    replyWithDbError(request, reply, error, { PGRST116: "Nota não encontrada" });
+    return true;
+  }
+  if (nota.status !== "importada") {
+    reply.code(400).send({ error: "Para tirar a nota desta compra, use Editar e Remover nota" });
+    return true;
+  }
+  return false;
+}
 
 function responderFalhaDaConferencia(
   request: FastifyRequest,
@@ -220,31 +251,36 @@ export async function fiscalNotesRoutes(app: FastifyInstance) {
   );
 
   // Para quando a pessoa leu o cupom errado. A compra nasceu da leitura da nota, entao sai junto com ela, e o
-  // cascade leva itens, rateio e historico do valor. Diferente da exclusao comum de compra, aqui a
-  // compra finalizada pode sair, porque a funcao do banco tira do estoque, na mesma transacao, o que
-  // os itens ligados somaram
+  // cascade leva itens, rateio e historico do valor. Como a exclusao de compra finalizada, so o
+  // titular faz, e a funcao do banco tira do estoque, na mesma transacao, o que os itens ligados somaram
   app.delete("/families/:familyId/fiscal-notes/:noteId", async (request, reply) => {
     const ctx = await requireAuth(request, reply);
     if (!ctx) return;
     const { familyId, noteId } = request.params as { familyId: string; noteId: string };
 
-    const { data: nota, error: erroNota } = await ctx.supabase
-      .from("fiscal_notes")
-      .select("purchase_id, status")
-      .eq("family_id", familyId)
-      .eq("id", noteId)
-      .single();
-    if (erroNota) return replyWithDbError(request, reply, erroNota, { PGRST116: "Nota não encontrada" });
-    // A nota informada a mao fica numa compra registrada pela pessoa, e sai pelo editar sem levar a compra
-    if (nota.status !== "importada") {
-      return reply.code(400).send({ error: "Para tirar a nota desta compra, use Editar e Remover nota" });
-    }
+    if (await recusouNotaQueNaoFoiImportada(request, reply, ctx.supabase, familyId, noteId)) return;
 
     const { error } = await ctx.supabase.rpc("excluir_nota_importada", { p_note_id: noteId });
     if (error) {
-      return replyWithDbError(request, reply, error, { "42501": "Você não tem permissão para excluir esta nota" });
+      return replyWithDbError(request, reply, error, { "42501": "Somente o titular da família pode excluir uma nota lida pelo QR Code" });
     }
     return reply.send({ ok: true });
+  });
+
+  // Para a nota lida na compra errada, quando a compra aconteceu de verdade. A compra fica com a data,
+  // o valor e o rateio, e perde os itens, a forma de pagamento e a loja, que vieram da nota
+  app.post("/families/:familyId/fiscal-notes/:noteId/detach", async (request, reply) => {
+    const ctx = await requireAuth(request, reply);
+    if (!ctx) return;
+    const { familyId, noteId } = request.params as { familyId: string; noteId: string };
+
+    if (await recusouNotaQueNaoFoiImportada(request, reply, ctx.supabase, familyId, noteId)) return;
+
+    const { data, error } = await ctx.supabase.rpc("remover_nota_da_compra", { p_note_id: noteId });
+    if (error) {
+      return replyWithDbError(request, reply, error, { "42501": "Somente o titular da família pode tirar a nota de uma compra" });
+    }
+    return reply.send({ purchaseId: data });
   });
 
   // Conferencia dos itens da nota com o estoque, logo depois da leitura ou mais tarde pelo detalhe
@@ -358,7 +394,10 @@ export async function fiscalNotesRoutes(app: FastifyInstance) {
     // nota por aqui apagaria a nota sem desfazer essa entrada, entao ela so sai pela exclusao, que desfaz
     const notaAtual = Array.isArray(compra.fiscal_notes) ? compra.fiscal_notes[0] : compra.fiscal_notes;
     if (notaAtual?.status === "importada") {
-      return reply.code(400).send({ error: "Esta nota foi lida pelo QR Code. Para tirá-la, use Excluir no cartão da nota, que leva a compra junto" });
+      return reply.code(400).send({
+        error:
+          "Esta nota foi lida pelo QR Code. Só o titular da família a corrige, pelo cartão da nota: \"Esta nota não é desta compra\" tira a nota e mantém a compra, e Excluir leva a compra junto",
+      });
     }
 
     const validacao = await validarNotaInformada(ctx.supabase, familyId, parsed.data.notaFiscal, purchaseId);
