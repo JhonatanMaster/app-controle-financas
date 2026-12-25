@@ -316,6 +316,9 @@ Nota fiscal na compra e itens da nota no estoque.
 - Controle de combustível: aba Combustível para registrar valor, tipo (gasolina ou álcool) e posto
   de cada abastecimento, com filtro por período, gráfico dos últimos três meses e fila offline.
   Cada pessoa vê os próprios registros, e o titular pode compartilhar com a família inteira
+- Correção: o mesmo item do estoque em duas linhas do carrinho passou a somar as duas quantidades
+  ao finalizar, e a API deixou de aceitar adicionar, alterar ou remover item de compra já
+  finalizada
 
 ### 1.3.0
 

@@ -1,4 +1,5 @@
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 import { requireAuth } from "../lib/auth-context.js";
 import { replyWithDbError } from "../lib/db-errors.js";
@@ -47,6 +48,34 @@ const splitSchema = z.object({
   personId: z.string().uuid(),
   amount: z.number().nonnegative(),
 });
+
+/**
+ * Recusa mexer nos itens de uma compra ja finalizada e responde por conta propria. O estoque ja
+ * somou os itens na finalizacao, e mudar um item depois deixaria a despensa diferente do que a
+ * compra registra.
+ *
+ * Responde 422 e nao 409 porque a fila offline trata 409 como operacao ja aplicada e a descarta
+ * sem aviso. Com 422 a recusa aparece no aviso de sincronizacao do app.
+ *
+ * @returns true quando a resposta ja foi enviada e a rota deve parar.
+ */
+async function recusouItemDeCompraFinalizada(
+  request: FastifyRequest,
+  reply: FastifyReply,
+  supabase: SupabaseClient,
+  purchaseId: string,
+): Promise<boolean> {
+  const { data, error } = await supabase.from("purchases").select("finalized_at").eq("id", purchaseId).single();
+  if (error) {
+    replyWithDbError(request, reply, error);
+    return true;
+  }
+  if (data.finalized_at) {
+    reply.code(422).send({ error: "Esta compra já foi finalizada e os itens dela já entraram no estoque. Não dá para mudar os itens." });
+    return true;
+  }
+  return false;
+}
 
 const dateRangeSchema = z.object({
   from: z.string().date().optional(),
@@ -187,6 +216,8 @@ export async function purchasesRoutes(app: FastifyInstance) {
     }
     const body = parsed.data;
 
+    if (await recusouItemDeCompraFinalizada(request, reply, ctx.supabase, purchaseId)) return;
+
     if (body.groupId && !(await groupBelongsToFamily(ctx.supabase, familyId, body.groupId))) {
       return reply.code(400).send({ error: "Grupo inválido para esta família" });
     }
@@ -226,15 +257,18 @@ export async function purchasesRoutes(app: FastifyInstance) {
   app.patch("/families/:familyId/purchases/:purchaseId/items/:itemId", async (request, reply) => {
     const ctx = await requireAuth(request, reply);
     if (!ctx) return;
-    const { itemId } = request.params as { familyId: string; purchaseId: string; itemId: string };
+    const { purchaseId, itemId } = request.params as { familyId: string; purchaseId: string; itemId: string };
 
     const parsed = updateItemSchema.safeParse(request.body);
     if (!parsed.success) {
       return reply.code(400).send({ error: "Dados inválidos" });
     }
 
+    if (await recusouItemDeCompraFinalizada(request, reply, ctx.supabase, purchaseId)) return;
+
+    // Filtrar pela compra impede passar uma compra aberta na URL para mexer no item de uma finalizada
     if (parsed.data.quantity === 0) {
-      const { error } = await ctx.supabase.from("purchase_items").delete().eq("id", itemId);
+      const { error } = await ctx.supabase.from("purchase_items").delete().eq("id", itemId).eq("purchase_id", purchaseId);
       if (error) return replyWithDbError(request, reply, error);
       return reply.send({ removed: true });
     }
@@ -243,6 +277,7 @@ export async function purchasesRoutes(app: FastifyInstance) {
       .from("purchase_items")
       .update({ quantity: parsed.data.quantity })
       .eq("id", itemId)
+      .eq("purchase_id", purchaseId)
       .select()
       .single();
 
@@ -253,9 +288,11 @@ export async function purchasesRoutes(app: FastifyInstance) {
   app.delete("/families/:familyId/purchases/:purchaseId/items/:itemId", async (request, reply) => {
     const ctx = await requireAuth(request, reply);
     if (!ctx) return;
-    const { itemId } = request.params as { familyId: string; purchaseId: string; itemId: string };
+    const { purchaseId, itemId } = request.params as { familyId: string; purchaseId: string; itemId: string };
 
-    const { error } = await ctx.supabase.from("purchase_items").delete().eq("id", itemId);
+    if (await recusouItemDeCompraFinalizada(request, reply, ctx.supabase, purchaseId)) return;
+
+    const { error } = await ctx.supabase.from("purchase_items").delete().eq("id", itemId).eq("purchase_id", purchaseId);
     if (error) return replyWithDbError(request, reply, error);
     return reply.send({ ok: true });
   });

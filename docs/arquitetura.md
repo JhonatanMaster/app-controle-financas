@@ -66,7 +66,11 @@ Três regras não podem ficar inconsistentes em hipótese alguma, então são tr
 
 - Registrar consumo decrementa o estoque, e o check constraint impede que ele fique negativo.
 - Finalizar uma compra incrementa o estoque **uma única vez**, na transição de `finalized_at`
-  de nulo para preenchido. Editar o valor depois não soma de novo.
+  de nulo para preenchido. Editar o valor depois não soma de novo. O mesmo item em duas linhas do
+  carrinho soma as duas, e a API recusa adicionar, alterar ou remover item de compra já
+  finalizada, que deixaria o estoque diferente do que a compra registra. A recusa usa 422, e não
+  409, porque a fila offline trata 409 como "já aplicado" e descarta a operação sem avisar; com 422
+  ela aparece no aviso de sincronização.
 - O item da nota fiscal ligado ao estoque soma **uma única vez**, e excluir a nota ou desfazer o
   vínculo tira o que ele somou. A nota já nasce finalizada, então o trigger da finalização não
   vale para ela, e quem soma é a função `ligar_itens_da_nota`, que trava cada item e pula o que já
@@ -436,5 +440,8 @@ A ordem importa: os comparativos dependem dos dados produzidos pelas duas etapas
   ao estoque.
 - A sugestão pelo nome na conferência é uma heurística de palavras em comum. Ela erra com nomes
   muito curtos ou genéricos, e por isso nunca é aplicada sem confirmação (decisão 16).
+- O bloqueio de item em compra finalizada mora na API, que confere a compra antes de gravar. Uma
+  finalização que aconteça entre a conferência e a gravação ainda deixa o item mudar. Fechar essa
+  corrida pede um trigger em `purchase_items`, que ficou para depois.
 - Não há gestão de grupos de mercado além da criação: renomear, reordenar e excluir ficaram fora
   do escopo inicial. Excluir um grupo pelo banco devolve os itens para a seção "Outros".
