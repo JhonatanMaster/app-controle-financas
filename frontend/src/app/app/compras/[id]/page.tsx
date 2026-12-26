@@ -61,6 +61,7 @@ export default function PurchaseDetailPage() {
         method: "PATCH",
         path: `/families/${familyId}/purchases/${id}/items/${item.id}`,
         body: { quantity: next },
+        previa: { ...item, quantity: next },
       });
       await reload();
     } catch (err) {

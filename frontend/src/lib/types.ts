@@ -270,6 +270,72 @@ export type FuelResponse = {
   fills: FuelFill[];
 };
 
+/** Item como veio na nota, sem o que so existe na compra. Serve a compra e a manutencao */
+export type ItemDaNota = Pick<
+  PurchaseItem,
+  "id" | "item_name" | "quantity" | "unit" | "unit_price" | "total_price" | "product_code"
+>;
+
+export type Vehicle = {
+  id: string;
+  brand: string;
+  model: string;
+  color: string;
+  model_year: number;
+  purchase_year: number;
+  /** Falso quando arquivado */
+  active: boolean;
+  /** Nulo quando a conta de quem cadastrou foi apagada */
+  created_by: string | null;
+  author_name: string | null;
+  has_maintenances: boolean;
+};
+
+/** Veiculos visiveis para quem pediu, junto com a configuracao de compartilhamento */
+export type VehiclesResponse = {
+  shared: boolean;
+  isTitular: boolean;
+  userId: string;
+  userName: string | null;
+  oldestMaintenanceYear: number | null;
+  vehicles: Vehicle[];
+};
+
+export type Maintenance = {
+  id: string;
+  maintenance_date: string;
+  value: number;
+  created_by: string | null;
+  author_name: string | null;
+  vehicle: Pick<Vehicle, "id" | "brand" | "model" | "color" | "model_year" | "active">;
+  /** Na ordem em que a pessoa escreveu */
+  services: string[];
+  fiscal_note: Pick<FiscalNote, "id" | "model" | "status" | "number" | "issuer_name" | "total_value"> | null;
+};
+
+export type MaintenancesResponse = { shared: boolean; userId: string; maintenances: Maintenance[] };
+
+export type MaintenanceDetail = Omit<Maintenance, "fiscal_note"> & {
+  fiscal_note: (FiscalNote & { has_html: boolean; items: ItemDaNota[] }) | null;
+};
+
+/** Nome de servico ja usado, do mais usado para o menos */
+export type MaintenanceService = { name: string; name_key: string; uses: number };
+
+/** Nota lida para a pessoa conferir antes de salvar a manutencao */
+export type PreviaDaNota = {
+  status: FiscalNote["status"];
+  accessKey: string | null;
+  model: FiscalNote["model"];
+  number: number | null;
+  series: number | null;
+  issuerName: string | null;
+  date: string | null;
+  totalValue: number | null;
+  items: { name: string; quantity: number; unit: string | null; unitPrice: number | null; totalPrice: number | null }[];
+  podeRegistrarSoChave: boolean;
+};
+
 export type Person = {
   id: string;
   name: string;

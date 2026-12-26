@@ -2,7 +2,9 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { api, ApiError } from "./api";
+import { avisarFila } from "./sync";
 import type { Me, Membership } from "./types";
+import { lerMeSalvo, salvarMe } from "./usuario-salvo";
 
 type SessionState = {
   me: Me | null;
@@ -15,30 +17,6 @@ type SessionState = {
 
 const SessionContext = createContext<SessionState | null>(null);
 const FAMILY_KEY = "cf.familyId";
-const ME_KEY = "cf.me";
-
-/**
- * Ultimo /auth/me conhecido, usado quando a API nao responde. Nao guarda token nenhum, a sessao
- * continua apenas nos cookies httpOnly, e so e descartado quando a API confirma que a sessao
- * acabou. Assim abrir o app sem rede nao joga o usuario de volta para o login.
- */
-function lerMeSalvo(): Me | null {
-  try {
-    const bruto = localStorage.getItem(ME_KEY);
-    return bruto ? (JSON.parse(bruto) as Me) : null;
-  } catch {
-    return null;
-  }
-}
-
-function salvarMe(me: Me | null) {
-  try {
-    if (me) localStorage.setItem(ME_KEY, JSON.stringify(me));
-    else localStorage.removeItem(ME_KEY);
-  } catch {
-    // storage indisponivel
-  }
-}
 
 /**
  * Busca o perfil e decide o que vale como sessao. Fica fora do componente para a carga inicial e
@@ -74,9 +52,13 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   const aplicarMe = useCallback((valor: Me | null) => {
     setMe(valor);
     salvarMe(valor);
+    // A fila mostrada e a de quem esta na conta
+    avisarFila();
   }, []);
 
   const refresh = useCallback(async () => {
+    // Chamado logo depois de entrar. Se o perfil novo nao vier por falta de rede, o salvo seria o de outra pessoa
+    salvarMe(null);
     const perfil = await carregarMe();
     aplicarMe(perfil);
     setLoading(false);

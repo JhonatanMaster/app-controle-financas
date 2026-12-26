@@ -22,7 +22,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const { me, loading, family, logout } = useSession();
   const router = useRouter();
   const pathname = usePathname();
-  const { pendentes } = useEstadoSincronizacao();
+  const { pendentes, avisos } = useEstadoSincronizacao();
 
   useEffect(() => {
     if (!loading && !me) router.replace("/login");
@@ -42,9 +42,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   // Sair apaga o que estava na fila, entao so segue depois de confirmar que a pessoa sabe disso
   async function sair() {
-    if (pendentes > 0 && !confirm("Ainda há alterações que não foram enviadas. Se sair agora, elas são apagadas deste aparelho. Continuar?")) return;
+    if (!me) return;
+    if (pendentes + avisos.length > 0 && !confirm("Ainda há alterações que não foram enviadas ou foram recusadas. Se sair agora, elas são apagadas deste aparelho. Continuar?")) return;
     await logout();
-    await limparDadosOffline().catch(() => undefined);
+    await limparDadosOffline(me.id).catch(() => undefined);
     router.replace("/login");
   }
 

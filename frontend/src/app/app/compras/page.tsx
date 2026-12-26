@@ -7,6 +7,7 @@ import { api, ApiError } from "@/lib/api";
 import { useFamilyData } from "@/lib/use-family-data";
 import { umSo, type PurchaseSummary, type ShoppingListItem } from "@/lib/types";
 import { formatBRL, formatDate, formatQty } from "@/lib/format";
+import { guardarAvisoDaNota } from "@/lib/sync";
 import { groupIntoSections, shouldShowHeaders } from "@/lib/group-items";
 import { custoDosUltimosMeses, grupoDoRegistro, toIsoDate, type GroupBy } from "@/lib/periods";
 import { erroDaNotaInformada, nomeDoModelo } from "@/lib/nota-fiscal";
@@ -335,6 +336,7 @@ function AvulsaForm({ familyId, onDone }: { familyId: string; onDone: (id: strin
         if (notaFiscal.trim()) body.notaFiscal = notaFiscal.trim();
       }
       const res = await api<{ purchase: { id: string } }>(`/families/${familyId}/purchases`, { method: "POST", body });
+      await guardarAvisoDaNota(res, res.purchase.id);
       onDone(res.purchase.id, mode === "detalhada");
     } catch (err) {
       setError(err instanceof ApiError || err instanceof Error ? err.message : "Falha ao registrar");

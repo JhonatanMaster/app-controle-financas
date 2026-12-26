@@ -104,6 +104,7 @@ export default function CombustivelPage() {
         method: "DELETE",
         path: `/families/${familyId}/fuel/${fill.id}`,
         body: undefined,
+        previa: fill,
       });
       fuel.reload();
     } catch (err) {

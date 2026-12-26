@@ -1,28 +1,34 @@
 import { api, ApiError } from "./api";
 import { gravarCache, lerCache } from "./offline-db";
+import { idDoUsuarioSalvo } from "./usuario-salvo";
 
 /**
  * Busca um dado na API e guarda a resposta no aparelho. Se a rede falhar, devolve a ultima
  * resposta guardada e marca a origem como cache. Erro HTTP da API nunca cai no cache, porque
  * ele diz algo real sobre o servidor, como sessao encerrada ou recurso apagado.
  *
- * @param chave Identificador do dado, que inclui a familia para nao misturar casas.
+ * @param chave Identificador do dado, ou nulo quando nao se sabe de quem ele e, e ai nada e guardado.
  * @param busca Funcao que chama a API.
  * @returns O dado e se ele veio do cache.
  * @throws O erro original quando a rede falha e nao existe nada guardado.
  */
-export async function comCache<T>(chave: string, busca: () => Promise<T>): Promise<{ valor: T; doCache: boolean }> {
+export async function comCache<T>(chave: string | null, busca: () => Promise<T>): Promise<{ valor: T; doCache: boolean }> {
   try {
     const valor = await busca();
     // Guardar e so uma otimizacao, por isso nao espera nem deixa a falha subir
-    gravarCache(chave, valor).catch(() => undefined);
+    if (chave) gravarCache(chave, valor).catch(() => undefined);
     return { valor, doCache: false };
   } catch (err) {
     if (err instanceof ApiError) throw err;
-    const salvo = await lerCache<T>(chave).catch(() => null);
+    const salvo = chave ? await lerCache<T>(chave).catch(() => null) : null;
     if (salvo === null) throw err;
     return { valor: salvo, doCache: true };
   }
+}
+
+/** A pessoa faz parte da chave porque, no modo individual, a mesma rota responde diferente para cada uma */
+export function chaveDoCache(userId: string | null, familyId: string, caminho: string): string | null {
+  return userId ? `${userId}:${familyId}:${caminho}` : null;
 }
 
 /**
@@ -33,7 +39,7 @@ export async function comCache<T>(chave: string, busca: () => Promise<T>): Promi
  * @param caminho Trecho da rota depois de /families/:familyId, por exemplo /stock-items.
  */
 export function comCacheDaFamilia<T>(familyId: string, caminho: string) {
-  return comCache<T>(`${familyId}:${caminho}`, () => api<T>(`/families/${familyId}${caminho}`));
+  return comCache<T>(chaveDoCache(idDoUsuarioSalvo(), familyId, caminho), () => api<T>(`/families/${familyId}${caminho}`));
 }
 
 /** Listas que o formulario de adicionar item precisa para funcionar sem sinal */
