@@ -12,6 +12,7 @@ import { fuelRoutes } from "./routes/fuel.routes.js";
 import { fiscalNotesRoutes } from "./routes/fiscal-notes.routes.js";
 import { vehiclesRoutes } from "./routes/vehicles.routes.js";
 import { maintenancesRoutes } from "./routes/maintenances.routes.js";
+import { reportsRoutes } from "./routes/reports.routes.js";
 import { relayRoutes } from "./routes/relay.routes.js";
 import { inflationRoutes } from "./routes/inflation.routes.js";
 
@@ -83,6 +84,7 @@ await app.register(fuelRoutes);
 await app.register(fiscalNotesRoutes);
 await app.register(vehiclesRoutes);
 await app.register(maintenancesRoutes);
+await app.register(reportsRoutes);
 await app.register(relayRoutes);
 await app.register(inflationRoutes);
 

@@ -1,5 +1,6 @@
 import { Resend } from "resend";
 import { env } from "../config/env.js";
+import { dinheiro, periodoBr, type Periodo } from "./relatorios.js";
 
 const resend = env.RESEND_API_KEY ? new Resend(env.RESEND_API_KEY) : null;
 
@@ -10,18 +11,30 @@ export class EmailDeliveryError extends Error {
   }
 }
 
-async function send(params: { to: string; subject: string; html: string; link: string }) {
-  const { link, ...message } = params;
+type Mensagem = { to: string; subject: string; html: string };
+type Anexo = { nome: string; conteudo: Buffer };
+
+async function send(params: Mensagem & ({ link: string } | { anexo: Anexo })) {
+  const { to, subject, html } = params;
+  const anexo = "anexo" in params ? params.anexo : null;
 
   // Rodando local sem Resend o link vai para o log, para convite e senha continuarem testaveis
   if (!resend) {
-    console.info(
-      ["", "E-mail nao enviado, modo local sem RESEND_API_KEY", `  Para     ${message.to}`, `  Assunto  ${message.subject}`, `  Link     ${link}`, ""].join("\n"),
-    );
+    const destino = "link" in params
+      ? [`  Para     ${to}`, `  Assunto  ${subject}`, `  Link     ${params.link}`]
+      : [`  Para     ${mascararEmail(to)}`, `  Assunto  ${subject}`, `  Anexo    ${params.anexo.nome}, ${params.anexo.conteudo.length} bytes`];
+    console.info(["", "E-mail nao enviado, modo local sem RESEND_API_KEY", ...destino, ""].join("\n"));
     return "local";
   }
 
-  const { data, error } = await resend.emails.send({ from: env.RESEND_FROM_EMAIL, ...message });
+  const { data, error } = await resend.emails.send({
+    from: env.RESEND_FROM_EMAIL,
+    to,
+    subject,
+    html,
+    // Em base64 porque o SDK transformaria o Buffer numa lista de numeros, varias vezes maior
+    ...(anexo ? { attachments: [{ filename: anexo.nome, content: anexo.conteudo.toString("base64") }] } : {}),
+  });
   // O SDK do Resend devolve o erro no retorno em vez de lancar
   if (error || !data) {
     throw new EmailDeliveryError(error?.message ?? "Falha desconhecida ao enviar e-mail");
@@ -99,12 +112,71 @@ export function sendPasswordRecoveryEmail(params: { to: string; recoveryUrl: str
   });
 }
 
+export type EmailDoRelatorio = {
+  to: string;
+  titulo: string;
+  familia: string;
+  /** Nome de quem enviou, ou null quando a pessoa nao tem nome cadastrado */
+  autor: string | null;
+  periodo: Periodo;
+  total: number;
+};
+
+/** Assunto e corpo do email com o relatorio. O destinatario pode ser qualquer pessoa fora do app */
+export function montarEmailDoRelatorio({ to, titulo, familia, autor, periodo, total }: EmailDoRelatorio): Mensagem {
+  const [de, ate] = periodoBr(periodo).split(" a ");
+  const quem = escapeHtml(nomeSemLink(autor ?? "") || "Uma pessoa da família");
+  const nomeDaFamilia = escapeHtml(nomeSemLink(familia));
+
+  return {
+    to,
+    subject: `${titulo} de ${de} a ${ate}`,
+    html: layout({
+      title: "Seu relatório está pronto",
+      body: `${quem} enviou o relatório ${titulo}${nomeDaFamilia ? ` da família <strong>${nomeDaFamilia}</strong>` : ""}, de ${de} a ${ate}. O PDF está em anexo.<br><br>Total do período: <strong>${dinheiro(total)}</strong>`,
+      footer: "Documento gerencial, sem valor fiscal. Se você não esperava este e-mail, basta ignorar.",
+    }),
+  };
+}
+
+export function sendReportEmail(params: EmailDoRelatorio & { anexo: Anexo }) {
+  return send({ ...montarEmailDoRelatorio(params), anexo: params.anexo });
+}
+
+/** Endereco com o comeco escondido, para o log dizer para onde foi sem guardar o contato de ninguem */
+export function mascararEmail(email: string) {
+  return email.replace(/^(.).*@/, "$1***@");
+}
+
+/**
+ * Nome de pessoa ou familia para o email do relatorio, que vai para qualquer endereco. O nome e texto
+ * livre, e sem este cuidado alguem poria nele um endereco que o leitor de email transforma em link,
+ * usando o remetente do app para divulgar golpe. Sem os sinais que formam endereco nao ha link.
+ */
+export function nomeSemLink(nome: string): string {
+  // Quem nao cadastrou nome aparece pelo email, e a parte antes do arroba basta para reconhecer
+  const semDominio = /^\S+@\S+$/.test(nome.trim()) ? nome.trim().split("@")[0] : nome;
+  return semDominio
+    .normalize("NFKC")
+    .replace(/[\p{C}\p{Z}]+/gu, " ")
+    .replace(/[/\\:@]+/g, " ")
+    .replace(/[.\u3002](?=\S)/g, " ")
+    .replace(/ +/g, " ")
+    .trim()
+    .slice(0, 60)
+    .trim();
+}
+
 /**
  * Tabela com estilos inline porque boa parte dos clientes de email, Outlook e Gmail
  * incluidos, ignora folhas de estilo e layout com flexbox.
  */
-function layout(params: { title: string; body: string; action: { label: string; url: string }; footer: string }) {
+function layout(params: { title: string; body: string; action?: { label: string; url: string }; footer: string }) {
   const { title, body, action, footer } = params;
+  const botao = action
+    ? `
+          <a href="${action.url}" style="display:inline-block;padding:12px 20px;background:#5b3df5;color:#ffffff;text-decoration:none;border-radius:10px;font-size:15px">${action.label}</a>`
+    : "";
 
   return `<!doctype html>
 <html lang="pt-BR">
@@ -114,8 +186,7 @@ function layout(params: { title: string; body: string; action: { label: string; 
         <td style="padding:32px">
           <p style="margin:0 0 4px;font-size:13px;color:#6b7189">Controle Finanças</p>
           <h1 style="margin:0 0 16px;font-size:20px">${title}</h1>
-          <p style="margin:0 0 24px;font-size:15px;line-height:1.5">${body}</p>
-          <a href="${action.url}" style="display:inline-block;padding:12px 20px;background:#5b3df5;color:#ffffff;text-decoration:none;border-radius:10px;font-size:15px">${action.label}</a>
+          <p style="margin:0 0 24px;font-size:15px;line-height:1.5">${body}</p>${botao}
           <p style="margin:24px 0 0;font-size:13px;line-height:1.5;color:#6b7189">${footer}</p>
         </td>
       </tr>
