@@ -27,7 +27,7 @@ export default function ForgotPasswordPage() {
       title="Recuperar senha"
       subtitle="Informe seu e-mail e enviaremos um link para redefinir a senha."
       footer={
-        <Link href="/login" className="font-medium text-brand hover:underline">
+        <Link href="/login" className="font-medium text-brand-ink hover:underline">
           Voltar para o login
         </Link>
       }

@@ -155,8 +155,8 @@ export function CorrigirItemDialog({
         {erro ? <div className="mt-3"><Alert>{erro}</Alert></div> : null}
 
         {confirmandoRemocao ? (
-          <div className="mt-4 flex flex-col gap-3 rounded-xl border border-red-200 bg-red-50 p-3">
-            <p className="text-sm text-red-800">
+          <div className="mt-4 flex flex-col gap-3 rounded-xl border border-signal/30 bg-signal/10 p-3">
+            <p className="text-sm text-ink">
               Remover {item.item_name} desta compra?{somouNoEstoque ? " O que ele somou no estoque será retirado." : ""}
             </p>
             <div className="flex flex-wrap justify-end gap-2">
@@ -214,7 +214,7 @@ export function CorrigirItemDialog({
               <Button
                 type="button"
                 variant="ghost"
-                className="mr-auto text-red-700 hover:bg-red-50"
+                className="mr-auto text-signal hover:bg-signal/10"
                 onClick={() => setConfirmandoRemocao(true)}
                 disabled={enviando !== null}
               >

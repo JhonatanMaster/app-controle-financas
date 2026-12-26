@@ -143,7 +143,7 @@ export default function ComprasPage() {
         <Card className="mb-6 border-brand/40 bg-brand-soft/40">
           <div className="flex items-center justify-between gap-3">
             <div>
-              <p className="text-sm font-medium text-brand-dark">Compra em andamento</p>
+              <p className="text-sm font-medium text-brand-ink">Compra em andamento</p>
               <p className="text-xs text-muted">
                 {formatDate(openPurchase.purchase_date)} · {openPurchase.purchase_items?.[0]?.count ?? 0} itens
               </p>

@@ -61,7 +61,7 @@ function AcceptInviteForm() {
       title="Aceitar convite"
       subtitle="Crie sua senha para acessar o controle da família. Se você já tem conta com este e-mail, informe a senha atual."
       footer={
-        <Link href="/login" className="font-medium text-brand hover:underline">
+        <Link href="/login" className="font-medium text-brand-ink hover:underline">
           Já tenho conta, entrar
         </Link>
       }

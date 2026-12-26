@@ -130,7 +130,7 @@ export default function PurchaseDetailPage() {
                 <Button
                   size="sm"
                   variant="ghost"
-                  className="text-red-700 hover:bg-red-50"
+                  className="text-signal hover:bg-signal/10"
                   onClick={() => setConfirmandoExclusao(true)}
                   disabled={sincronizando || confirmandoExclusao}
                   title={dicaDeEspera}
@@ -150,8 +150,8 @@ export default function PurchaseDetailPage() {
 
       {confirmandoExclusao ? (
         // Confirmacao na propria tela, porque excluir apaga itens, valor e rateio e nao tem como desfazer
-        <div className="mb-5 flex flex-col gap-3 rounded-xl border border-red-200 bg-red-50 p-3">
-          <p className="text-sm text-red-800">
+        <div className="mb-5 flex flex-col gap-3 rounded-xl border border-signal/30 bg-signal/10 p-3">
+          <p className="text-sm text-ink">
             Excluir a compra de {formatDate(purchase.purchase_date)}? Os itens, o valor e o rateio serão apagados, e o que ela somou no
             estoque será retirado sem deixar nenhum item negativo. Não dá para desfazer.
           </p>

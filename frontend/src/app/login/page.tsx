@@ -38,7 +38,7 @@ export default function LoginPage() {
       footer={
         <>
           Ainda não tem conta?{" "}
-          <Link href="/criar-conta" className="font-medium text-brand hover:underline">
+          <Link href="/criar-conta" className="font-medium text-brand-ink hover:underline">
             Criar conta
           </Link>
         </>
@@ -49,7 +49,7 @@ export default function LoginPage() {
         <Input label="E-mail" name="email" type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} />
         <Input label="Senha" name="password" type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} />
         <div className="text-right text-sm">
-          <Link href="/recuperar-senha" className="text-brand hover:underline">
+          <Link href="/recuperar-senha" className="text-brand-ink hover:underline">
             Esqueci minha senha
           </Link>
         </div>

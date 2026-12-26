@@ -233,7 +233,7 @@ export default function CombustivelPage() {
                               type="button"
                               onClick={() => excluir(fill)}
                               disabled={saving}
-                              className="text-xs text-red-600 hover:underline disabled:opacity-50"
+                              className="text-xs text-signal hover:underline disabled:opacity-50"
                             >
                               Excluir
                             </button>

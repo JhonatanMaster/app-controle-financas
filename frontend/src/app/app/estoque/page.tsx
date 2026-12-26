@@ -138,7 +138,7 @@ export default function EstoquePage() {
                         </p>
                         <div className="mt-2 flex items-center gap-3 text-xs">
                           <button
-                            className="text-brand hover:underline"
+                            className="text-brand-ink hover:underline"
                             onClick={() => {
                               setShowForm(false);
                               setEditing(item);
@@ -146,7 +146,7 @@ export default function EstoquePage() {
                           >
                             Editar
                           </button>
-                          <button className="text-muted hover:text-red-600 hover:underline" onClick={() => remove(item)}>
+                          <button className="text-muted hover:text-signal hover:underline" onClick={() => remove(item)}>
                             Excluir
                           </button>
                         </div>

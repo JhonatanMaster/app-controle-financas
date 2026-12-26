@@ -79,7 +79,7 @@ export default function FamiliaPage() {
                   <p className="truncate text-xs text-muted">{m.invited_email}</p>
                 </div>
                 {isTitular && m.role !== "titular" ? (
-                  <button className="text-xs text-muted hover:text-red-600 hover:underline" onClick={() => removeMember(m)}>
+                  <button className="text-xs text-muted hover:text-signal hover:underline" onClick={() => removeMember(m)}>
                     Remover
                   </button>
                 ) : null}

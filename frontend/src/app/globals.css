@@ -1,6 +1,8 @@
 @import "tailwindcss";
 
 :root {
+  /* Sem isto os controles do navegador, como o icone do campo de data, ficam claros no tema escuro */
+  color-scheme: light dark;
   --bg: #f4f5f9;
   --surface: #ffffff;
   --surface-2: #eef0f6;
@@ -10,6 +12,10 @@
   --brand: #5b3df5;
   --brand-dark: #4629c9;
   --brand-soft: #ece8ff;
+  /* Texto roxo. O brand serve de fundo de botao, e no escuro ele some quando vira letra */
+  --brand-ink: #4629c9;
+  /* Ponto do calendario, erro e excluir */
+  --signal: #c81e1e;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -23,6 +29,8 @@
     --brand: #7c63ff;
     --brand-dark: #6a4fff;
     --brand-soft: #262046;
+    --brand-ink: #b3a4ff;
+    --signal: #f87171;
   }
 }
 
@@ -36,6 +44,8 @@
   --color-brand: var(--brand);
   --color-brand-dark: var(--brand-dark);
   --color-brand-soft: var(--brand-soft);
+  --color-brand-ink: var(--brand-ink);
+  --color-signal: var(--signal);
   --font-sans: var(--font-geist-sans);
 }
 

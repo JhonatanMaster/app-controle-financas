@@ -16,7 +16,7 @@ export function Button({ variant = "primary", size = "md", loading, className, c
   const base = "inline-flex items-center justify-center gap-2 rounded-xl font-medium transition active:scale-[0.98] disabled:opacity-50 disabled:pointer-events-none";
   const variants = {
     primary: "bg-brand text-white hover:bg-brand-dark shadow-sm",
-    secondary: "bg-brand-soft text-brand-dark hover:bg-brand-soft/70",
+    secondary: "bg-brand-soft text-brand-ink hover:bg-brand-soft/70",
     ghost: "bg-transparent text-ink hover:bg-surface-2",
     danger: "bg-red-600 text-white hover:bg-red-700",
   };
@@ -52,7 +52,7 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(function Input({ l
         )}
         {...rest}
       />
-      {error ? <span className="mt-1 block text-xs text-red-600">{error}</span> : null}
+      {error ? <span className="mt-1 block text-xs text-signal">{error}</span> : null}
       {hint && !error ? <span className="mt-1 block text-xs text-muted">{hint}</span> : null}
     </label>
   );
@@ -106,7 +106,7 @@ export function InputMoeda({ label, name, value, onValueChange, error, hint, req
           error ? "border-red-500" : "border-line"
         }`}
       />
-      {error ? <span className="mt-1 block text-xs text-red-600">{error}</span> : null}
+      {error ? <span className="mt-1 block text-xs text-signal">{error}</span> : null}
       {hint && !error ? <span className="mt-1 block text-xs text-muted">{hint}</span> : null}
     </label>
   );
@@ -173,7 +173,7 @@ export function Badge({ tone = "neutral", children }: { tone?: "neutral" | "warn
     neutral: "bg-surface-2 text-muted",
     warn: "bg-amber-100 text-amber-800",
     ok: "bg-emerald-100 text-emerald-800",
-    brand: "bg-brand-soft text-brand-dark",
+    brand: "bg-brand-soft text-brand-ink",
   };
   return <span className={cx("inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium", tones[tone])}>{children}</span>;
 }
@@ -181,7 +181,7 @@ export function Badge({ tone = "neutral", children }: { tone?: "neutral" | "warn
 export function Alert({ tone = "error", children }: { tone?: "error" | "info"; children: React.ReactNode }) {
   const tones = {
     error: "border-red-200 bg-red-50 text-red-800",
-    info: "border-brand/30 bg-brand-soft text-brand-dark",
+    info: "border-brand/30 bg-brand-soft text-brand-ink",
   };
   return <div className={cx("rounded-xl border px-3.5 py-2.5 text-sm", tones[tone])}>{children}</div>;
 }

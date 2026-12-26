@@ -37,7 +37,7 @@ export default function SignupPage() {
   const rodape = (
     <>
       Já tem conta?{" "}
-      <Link href="/login" className="font-medium text-brand hover:underline">
+      <Link href="/login" className="font-medium text-brand-ink hover:underline">
         Entrar
       </Link>
     </>

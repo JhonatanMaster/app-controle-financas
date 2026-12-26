@@ -57,7 +57,7 @@ function ConfirmSignupForm() {
       <AuthLayout title="Link inválido">
         <div className="flex flex-col gap-4">
           <Alert>Este link de cadastro está incompleto. Peça um novo para receber outro e-mail.</Alert>
-          <Link href="/criar-conta" className="text-sm font-medium text-brand hover:underline">
+          <Link href="/criar-conta" className="text-sm font-medium text-brand-ink hover:underline">
             Voltar ao cadastro
           </Link>
         </div>

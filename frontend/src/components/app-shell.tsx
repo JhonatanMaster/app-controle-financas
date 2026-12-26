@@ -62,7 +62,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               key={href}
               href={href}
               className={`flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition ${
-                isActive(href) ? "bg-brand-soft text-brand-dark" : "text-muted hover:bg-surface-2 hover:text-ink"
+                isActive(href) ? "bg-brand-soft text-brand-ink" : "text-muted hover:bg-surface-2 hover:text-ink"
               }`}
             >
               <Icon className="h-5 w-5" />
@@ -73,7 +73,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <div className="mt-auto rounded-xl bg-surface-2 p-3 text-xs">
           <p className="truncate font-medium text-ink">{family?.families?.name ?? "Sem família"}</p>
           <p className="truncate text-muted">{me.email}</p>
-          <button onClick={sair} className="mt-2 text-brand hover:underline">
+          <button onClick={sair} className="mt-2 text-brand-ink hover:underline">
             Sair
           </button>
         </div>
@@ -99,7 +99,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               key={href}
               href={href}
               className={`flex flex-1 flex-col items-center gap-0.5 py-2.5 text-[11px] font-medium ${
-                isActive(href) ? "text-brand" : "text-muted"
+                isActive(href) ? "text-brand-ink" : "text-muted"
               }`}
             >
               <Icon className="h-5 w-5" />

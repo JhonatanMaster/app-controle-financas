@@ -93,7 +93,7 @@ export default function DashboardPage() {
                   <p className="font-medium text-ink">{formatDate(p.purchase_date)}</p>
                   <p className="text-xs text-muted">{p.type === "avulsa" ? "Compra avulsa" : "Reposição"} · {p.purchase_items?.[0]?.count ?? 0} itens</p>
                 </div>
-                <span className="text-sm text-brand">{formatBRL(p.total_value)} · adicionar</span>
+                <span className="text-sm text-brand-ink">{formatBRL(p.total_value)} · adicionar</span>
               </Link>
             ))}
           </Card>
