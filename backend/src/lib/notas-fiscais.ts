@@ -1,16 +1,56 @@
 import type { PostgrestError, SupabaseClient } from "@supabase/supabase-js";
+import type { FastifyReply, FastifyRequest } from "fastify";
+import { replyWithDbError } from "./db-errors.js";
 import { interpretarNotaInformada, type NotaInformada } from "./nfce.js";
 import { chaveDaDescricao, sugerirVinculo, type Sugestao, type VinculoSalvo } from "./vinculos.js";
 import { emLotesParaFiltroIn, listaParaFiltroIn } from "./filtro-postgrest.js";
 
 export type ResultadoDaValidacao =
   | { ok: true; nota: NotaInformada | null }
-  | { ok: false; status: 400 | 409; erro: string };
+  | { ok: false; status: 400 | 422; erro: string }
+  | { ok: false; error: PostgrestError };
+
+/** Sem nenhum id quando a nota esta num registro que a pessoa nao pode ver */
+export type DonaDaNota = { error: string; purchaseId?: string; maintenanceId?: string };
+
+/**
+ * Procura a nota ja registrada na familia. A de uma manutencao privada de outra pessoa nao aparece na
+ * consulta, entao o banco responde a parte se a chave esta em uso, sem dizer onde.
+ *
+ * @returns O corpo da resposta 409, com quem ja tem a nota, ou dona nula quando ela esta livre.
+ */
+export async function buscarNotaRepetida(
+  supabase: SupabaseClient,
+  familyId: string,
+  chave: string,
+): Promise<{ dona: DonaDaNota | null; error: PostgrestError | null }> {
+  const { data, error } = await supabase
+    .from("fiscal_notes")
+    .select("purchase_id, maintenance_id")
+    .eq("family_id", familyId)
+    .eq("access_key", chave)
+    .maybeSingle();
+  if (error) return { dona: null, error };
+  if (!data) {
+    const { data: emUso, error: erroEmUso } = await supabase.rpc("nota_ja_registrada", {
+      p_family_id: familyId,
+      p_chave: chave,
+    });
+    return { dona: emUso ? { error: ERRO_NOTA_REPETIDA["23505"] } : null, error: erroEmUso };
+  }
+  const dona = data.maintenance_id
+    ? { error: "Esta nota já está registrada em uma manutenção de veículo", maintenanceId: data.maintenance_id }
+    : { error: "Esta nota já está registrada em uma compra", purchaseId: data.purchase_id };
+  return { dona, error: null };
+}
 
 /**
  * Valida a nota antes de qualquer escrita. Na compra avulsa e no finalizar a compra e gravada
  * primeiro, entao uma chave invalida ou repetida descoberta depois deixaria a compra registrada e
  * a pessoa, ao tentar de novo, duplicaria o gasto.
+ *
+ * A repeticao responde 422 e nao 409, porque a fila offline le o 409 como alteracao ja aplicada e daria
+ * por registrada uma compra que foi recusada.
  *
  * @param entrada - Chave, URL do QR Code ou numero. Vazio ou nulo significa sem nota.
  * @param compraAtual - Compra que esta recebendo a nota, para nao acusar a si mesma de repetida.
@@ -27,17 +67,24 @@ export async function validarNotaInformada(
   if ("erro" in nota) return { ok: false, status: 400, erro: nota.erro };
 
   if (nota.tipo === "chave") {
-    const { data } = await supabase
-      .from("fiscal_notes")
-      .select("purchase_id")
-      .eq("family_id", familyId)
-      .eq("access_key", nota.dados.chave)
-      .maybeSingle();
-    if (data && data.purchase_id !== compraAtual) {
-      return { ok: false, status: 409, erro: "Esta nota já está registrada em outra compra" };
+    const { dona, error } = await buscarNotaRepetida(supabase, familyId, nota.dados.chave);
+    if (error) return { ok: false, error };
+    if (dona && !(dona.purchaseId && dona.purchaseId === compraAtual)) {
+      const erro = dona.purchaseId ? "Esta nota já está registrada em outra compra" : dona.error;
+      return { ok: false, status: 422, erro };
     }
   }
   return { ok: true, nota };
+}
+
+/** Responde a recusa de validarNotaInformada, com a mensagem da regra ou o erro do banco traduzido */
+export function responderNotaRecusada(
+  request: FastifyRequest,
+  reply: FastifyReply,
+  recusa: Extract<ResultadoDaValidacao, { ok: false }>,
+) {
+  if ("error" in recusa) return replyWithDbError(request, reply, recusa.error);
+  return reply.code(recusa.status).send({ error: recusa.erro });
 }
 
 /**
@@ -82,8 +129,16 @@ export async function salvarNotaDaCompra(
   return error;
 }
 
-/** Mensagem para a chave unica da familia, caso duas pessoas registrem a mesma nota ao mesmo tempo */
-export const ERRO_NOTA_REPETIDA = { "23505": "Esta nota já está registrada em outra compra" };
+/**
+ * Mensagem para a chave unica da familia, quando duas pessoas registram a mesma nota ao mesmo tempo
+ * ou quando ela esta numa manutencao privada. Nao diz onde a nota esta para nao revelar a manutencao
+ */
+export const ERRO_NOTA_REPETIDA = { "23505": "Esta nota já foi registrada" };
+
+/** Aviso de que a compra foi gravada e a nota nao, para a pessoa informar a nota de novo */
+export function avisoDaNota(erro: PostgrestError): string {
+  return erro.code === "23505" ? ERRO_NOTA_REPETIDA["23505"] : "A nota não foi salva. Informe de novo em Editar.";
+}
 
 // ========== Conferencia dos itens da nota com o estoque
 
@@ -175,12 +230,15 @@ export async function carregarConferencia(
   const [coluna, valor] = "noteId" in filtro ? ["id", filtro.noteId] : ["purchase_id", filtro.purchaseId];
   const { data: nota, error: erroNota } = await supabase
     .from("fiscal_notes")
-    .select("id, purchase_id, status, issuer_cnpj, issuer_name")
+    .select("id, purchase_id, maintenance_id, status, issuer_cnpj, issuer_name")
     .eq("family_id", familyId)
     .eq(coluna, valor)
     .maybeSingle();
   if (erroNota) return { ok: false, status: "banco", error: erroNota };
   if (!nota) return { ok: false, status: 404, erro: "Nota não encontrada" };
+  if (nota.maintenance_id) {
+    return { ok: false, status: 400, erro: "Esta nota é de uma manutenção de veículo e os itens dela não entram no estoque" };
+  }
   if (nota.status !== "importada") {
     return { ok: false, status: 400, erro: "Esta nota foi registrada só pela chave e não tem itens para ligar" };
   }

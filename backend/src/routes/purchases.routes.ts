@@ -4,7 +4,7 @@ import { z } from "zod";
 import { requireAuth } from "../lib/auth-context.js";
 import { replyWithDbError } from "../lib/db-errors.js";
 import { groupBelongsToFamily } from "../lib/stock-groups.js";
-import { ERRO_NOTA_REPETIDA, salvarNotaDaCompra, validarNotaInformada } from "../lib/notas-fiscais.js";
+import { avisoDaNota, responderNotaRecusada, salvarNotaDaCompra, validarNotaInformada } from "../lib/notas-fiscais.js";
 import { adicionarItemSchema, corrigirDataSchema, corrigirItemSchema, paraCorrecaoDoItem } from "../lib/correcoes.js";
 
 // Chave de acesso, URL do QR Code ou numero da nota, opcional ao registrar e ao finalizar
@@ -175,7 +175,7 @@ export async function purchasesRoutes(app: FastifyInstance) {
     const body = parsed.data;
 
     const validacao = await validarNotaInformada(ctx.supabase, familyId, body.notaFiscal);
-    if (!validacao.ok) return reply.code(validacao.status).send({ error: validacao.erro });
+    if (!validacao.ok) return responderNotaRecusada(request, reply, validacao);
 
     const hasValue = body.totalValue !== undefined;
 
@@ -196,6 +196,7 @@ export async function purchasesRoutes(app: FastifyInstance) {
 
     if (error) return replyWithDbError(request, reply, error);
 
+    let avisoNota: string | undefined;
     if (validacao.nota) {
       const erroNota = await salvarNotaDaCompra(ctx.supabase, {
         familyId,
@@ -203,8 +204,11 @@ export async function purchasesRoutes(app: FastifyInstance) {
         userId: ctx.userId,
         nota: validacao.nota,
       });
-      // A compra ja existe; a nota pode ser informada de novo pelo editar, entao so registra no log
-      if (erroNota) request.log.error(erroNota);
+      // A compra ja existe, e responder erro faria a pessoa lancar o gasto de novo
+      if (erroNota) {
+        request.log.error(erroNota);
+        avisoNota = avisoDaNota(erroNota);
+      }
     }
 
     if (body.type === "reposicao" && body.fromShoppingList) {
@@ -229,7 +233,7 @@ export async function purchasesRoutes(app: FastifyInstance) {
       }
     }
 
-    return reply.code(201).send({ purchase });
+    return reply.code(201).send({ purchase, avisoNota });
   });
 
   app.post("/families/:familyId/purchases/:purchaseId/items", async (request, reply) => {
@@ -420,7 +424,7 @@ export async function purchasesRoutes(app: FastifyInstance) {
     }
 
     const validacao = await validarNotaInformada(ctx.supabase, familyId, parsed.data.notaFiscal, purchaseId);
-    if (!validacao.ok) return reply.code(validacao.status).send({ error: validacao.erro });
+    if (!validacao.ok) return responderNotaRecusada(request, reply, validacao);
 
     const { data: current, error: currentError } = await ctx.supabase
       .from("purchases")
@@ -462,7 +466,7 @@ export async function purchasesRoutes(app: FastifyInstance) {
         request.log.error(erroNota);
         return reply.send({
           purchase: data,
-          avisoNota: erroNota.code === "23505" ? ERRO_NOTA_REPETIDA["23505"] : "A nota não foi salva. Informe de novo em Editar.",
+          avisoNota: avisoDaNota(erroNota),
         });
       }
     }

@@ -3,37 +3,21 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 import { requireAuth } from "../lib/auth-context.js";
 import { replyWithDbError } from "../lib/db-errors.js";
-import { ErroDeConsulta, interpretarPaginaDaNota, interpretarQrCode, limparHtmlParaGuardar, type NotaLida } from "../lib/nfce.js";
+import { importSchema, lerNota, LIMITE_IMPORTACAO, paraGravacao } from "../lib/leitura-da-nota.js";
+import { interpretarQrCode } from "../lib/nfce.js";
 import {
+  buscarNotaRepetida,
   carregarConferencia,
   ERRO_NOTA_REPETIDA,
   escolhasAutomaticas,
   montarVinculos,
   salvarNotaDaCompra,
+  responderNotaRecusada,
   validarNotaInformada,
   type ResultadoDaConferencia,
 } from "../lib/notas-fiscais.js";
 import { consultarViaRelay } from "../lib/relay-sefaz.js";
 import { chaveDaDescricao } from "../lib/vinculos.js";
-
-const importSchema = z.object({
-  // O texto lido do QR Code, a URL colada ou a chave de 44 digitos digitada
-  conteudo: z.string().trim().min(44).max(2000),
-  // Quando a SEFAZ esta fora do ar a pessoa pode registrar a nota so com o que a chave traz e
-  // informar o valor depois
-  apenasChave: z.boolean().default(false),
-});
-
-// Cada importacao com QR Code vira uma consulta a SEFAZ pela internet de casa do servico comunica
-// sefaz, entao o limite protege o portal do estado e a conexao de quem hospeda o servico
-const LIMITE_IMPORTACAO = { max: 15, timeWindow: "1 minute" };
-
-/** Forma de pagamento resumida que vai para a compra; o detalhe de cada uma fica na nota */
-function formaPrincipal(pagamentos: NotaLida["payments"]): string | null {
-  if (pagamentos.length === 0) return null;
-  const nomes = [...new Set(pagamentos.map((p) => p.method))];
-  return nomes.join(" + ").slice(0, 60);
-}
 
 const notaSchema = z.object({
   // Chave de acesso, URL do QR Code ou numero da nota. Nulo ou vazio remove a nota da compra
@@ -80,12 +64,16 @@ async function recusouNotaQueNaoFoiImportada(
 ): Promise<boolean> {
   const { data: nota, error } = await supabase
     .from("fiscal_notes")
-    .select("status")
+    .select("status, maintenance_id")
     .eq("family_id", familyId)
     .eq("id", noteId)
     .single();
   if (error) {
     replyWithDbError(request, reply, error, { PGRST116: "Nota não encontrada" });
+    return true;
+  }
+  if (nota.maintenance_id) {
+    reply.code(400).send({ error: "Esta nota é de uma manutenção de veículo. Para tirá-la, abra a manutenção" });
     return true;
   }
   if (nota.status !== "importada") {
@@ -127,87 +115,27 @@ export async function fiscalNotesRoutes(app: FastifyInstance) {
       const { chave } = lido;
 
       // Antes de consultar a SEFAZ, para nao gastar uma consulta com nota repetida
-      const { data: existente, error: erroExistente } = await ctx.supabase
-        .from("fiscal_notes")
-        .select("purchase_id")
-        .eq("family_id", familyId)
-        .eq("access_key", chave.chave)
-        .maybeSingle();
-      if (erroExistente) return replyWithDbError(request, reply, erroExistente);
-      if (existente) {
-        return reply.code(409).send({ error: "Esta nota já foi registrada", purchaseId: existente.purchase_id });
+      const repetida = await buscarNotaRepetida(ctx.supabase, familyId, chave.chave);
+      if (repetida.error) return replyWithDbError(request, reply, repetida.error);
+      if (repetida.dona) return reply.code(409).send(repetida.dona);
+
+      const resultado = await lerNota(lido, parsed.data.apenasChave, consultarViaRelay);
+      if (!resultado.ok) {
+        const { causa, erro, podeRegistrarSoChave } = resultado;
+        if (causa) request.log.warn({ host: lido.tipo === "url" ? lido.url.hostname : null, causa }, "falha ao consultar a nota na SEFAZ");
+        return reply.code(resultado.status).send({ error: erro, podeRegistrarSoChave });
       }
-
-      let nota: NotaLida | null = null;
-      let html: string | null = null;
-      let urlDaConsulta: string | null = lido.tipo === "url" ? lido.url.toString() : null;
-
-      if (lido.tipo === "url" && !parsed.data.apenasChave) {
-        try {
-          const pagina = await consultarViaRelay(lido.url);
-          urlDaConsulta = pagina.urlFinal;
-          const interpretada = interpretarPaginaDaNota(pagina.html);
-          // Uma pagina de outra nota, ou de erro do portal, nunca pode virar esta compra
-          if (interpretada.accessKey && interpretada.accessKey !== chave.chave) {
-            return reply.code(422).send({ error: "A SEFAZ devolveu uma nota diferente da lida no QR Code" });
-          }
-          if (interpretada.items.length === 0) {
-            return reply.code(422).send({
-              error: "A SEFAZ respondeu, mas não consegui ler os itens desta nota. Você pode registrar só com a chave.",
-              podeRegistrarSoChave: true,
-            });
-          }
-          nota = interpretada;
-          html = limparHtmlParaGuardar(pagina.html, pagina.urlFinal);
-        } catch (err) {
-          if (err instanceof ErroDeConsulta) {
-            request.log.warn(
-              { host: lido.url.hostname, causa: String(err.cause ?? err.message) },
-              "falha ao consultar a nota na SEFAZ",
-            );
-            return reply.code(502).send({ error: err.message, podeRegistrarSoChave: true });
-          }
-          throw err;
-        }
-      }
-
+      const { nota } = resultado.leitura;
       const status = nota ? "importada" : "so_chave";
-      const dataDaCompra = nota?.issuedAt?.slice(0, 10) ?? null;
+
+      const gravacao = paraGravacao(resultado.leitura);
 
       const { data: purchaseId, error } = await ctx.supabase.rpc("importar_nota_fiscal", {
         p_family_id: familyId,
-        p_nota: {
-          access_key: chave.chave,
-          model: chave.modelo,
-          status,
-          uf_code: chave.codigoUf,
-          series: nota?.series ?? chave.serie,
-          number: nota?.number ?? chave.numero,
-          issuer_name: nota?.issuerName ?? null,
-          issuer_cnpj: nota?.issuerCnpj ?? chave.cnpjEmitente,
-          issuer_address: nota?.issuerAddress ?? null,
-          issued_at: nota?.issuedAt ?? null,
-          purchase_date: dataDaCompra,
-          total_value: nota?.totalValue ?? null,
-          discount_value: nota?.discountValue ?? null,
-          items_count: nota ? (nota.itemsCount ?? nota.items.length) : null,
-          payments: nota?.payments ?? [],
-          payment_method: nota ? formaPrincipal(nota.payments) : null,
-          authorization_protocol: nota?.authorizationProtocol ?? null,
-          consultation_url: urlDaConsulta?.slice(0, 1000) ?? null,
-          source_html: html,
-        },
-        p_itens: (nota?.items ?? []).map((item) => ({
-          name: item.name,
-          quantity: item.quantity,
-          unit: item.unit,
-          unit_price: item.unitPrice,
-          total_price: item.totalPrice,
-          product_code: item.productCode,
-        })),
+        ...gravacao,
       });
 
-      if (error) return replyWithDbError(request, reply, error, { "23505": "Esta nota já foi registrada" });
+      if (error) return replyWithDbError(request, reply, error, ERRO_NOTA_REPETIDA);
 
       // Os itens que a familia ja ligou em notas anteriores entram no estoque sem perguntar. A
       // compra ja foi registrada, entao uma falha aqui nao derruba a importacao, e os itens ficam
@@ -401,7 +329,7 @@ export async function fiscalNotesRoutes(app: FastifyInstance) {
     }
 
     const validacao = await validarNotaInformada(ctx.supabase, familyId, parsed.data.notaFiscal, purchaseId);
-    if (!validacao.ok) return reply.code(validacao.status).send({ error: validacao.erro });
+    if (!validacao.ok) return responderNotaRecusada(request, reply, validacao);
 
     const error = await salvarNotaDaCompra(ctx.supabase, {
       familyId,

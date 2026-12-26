@@ -10,6 +10,8 @@ import { stockRoutes } from "./routes/stock.routes.js";
 import { purchasesRoutes } from "./routes/purchases.routes.js";
 import { fuelRoutes } from "./routes/fuel.routes.js";
 import { fiscalNotesRoutes } from "./routes/fiscal-notes.routes.js";
+import { vehiclesRoutes } from "./routes/vehicles.routes.js";
+import { maintenancesRoutes } from "./routes/maintenances.routes.js";
 import { relayRoutes } from "./routes/relay.routes.js";
 import { inflationRoutes } from "./routes/inflation.routes.js";
 
@@ -79,6 +81,8 @@ await app.register(stockRoutes);
 await app.register(purchasesRoutes);
 await app.register(fuelRoutes);
 await app.register(fiscalNotesRoutes);
+await app.register(vehiclesRoutes);
+await app.register(maintenancesRoutes);
 await app.register(relayRoutes);
 await app.register(inflationRoutes);
 
