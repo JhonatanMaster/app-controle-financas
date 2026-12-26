@@ -4,7 +4,7 @@ Web app para organizar as finanças de uma casa em família: controla o estoque 
 monta a lista de compras sozinho, acompanha as compras no mercado e divide as despesas entre
 os moradores.
 
-**Versão atual: 1.4.0** · [histórico de versões](#versões) · [decisões de arquitetura](docs/arquitetura.md)
+**Versão atual: 1.5.0** · [histórico de versões](#versões) · [decisões de arquitetura](docs/arquitetura.md)
 
 ## A dor que ele resolve
 
@@ -56,6 +56,8 @@ rateio de cada compra e das contas da casa entre as pessoas, e comparativos de g
   guardada para ver no formato do cupom (DANFE NFC-e) e baixar em PDF. A consulta à SEFAZ passa pelo serviço
   [comunica sefaz](https://github.com/JhonatanMaster/comunica-sefaz), que roda numa internet
   residencial no Brasil
+- Leitura pela câmera também do código de barras da NF-e em folha, que traz só a chave: a compra entra
+  sem itens, e o valor é informado depois
 - Nota fiscal informada à mão: a chave de acesso ou só o número, na compra avulsa, ao finalizar ou
   depois, em Editar, com o botão "Ver na SEFAZ" que copia a chave e abre o portal de consulta
 - Itens da nota ligados ao estoque: depois da leitura, cada item da nota é ligado a um item da
@@ -63,6 +65,22 @@ rateio de cada compra e das contas da casa entre as pessoas, e comparativos de g
   comprada. O app aprende o vínculo pela loja e pelo código do produto, então a próxima nota da
   mesma loja entra ligada sem perguntar. Itens vendidos a peso pedem quanto 1 kg vale no estoque, e
   um vínculo errado pode ser desfeito item a item
+
+**Manutenções de veículo**
+- Cadastro de veículos com marca, modelo, ano, ano de compra e cor. O veículo vendido é arquivado e o
+  histórico continua
+- Manutenção com vários serviços para um só valor, como a troca de óleo com os filtros na mesma
+  nota, e sugestão dos nomes já usados
+- Nota da oficina pela câmera, pela chave ou só pelo número. Lida pelo QR Code da NFC-e ela preenche
+  valor, data e itens, e fica guardada para ver e baixar, sem mexer no estoque
+- Calendário com os meses do ano, ponto vermelho nos dias com manutenção e a lista de cada dia
+- Individual por padrão, porque cada um pode ter o próprio carro. O titular pode compartilhar com a
+  família inteira, para o casal que divide o custo
+
+**Relatórios**
+- Custo total (compras, combustível e manutenção), custo de manutenção (todos os veículos ou um) e
+  custo de combustível por tipo, com o mês anterior como período padrão
+- Resumo na tela, PDF em A4 e envio do PDF por e-mail
 
 **Gastos**
 - Histórico agrupado por semana, mês ou intervalo escolhido no calendário, com o total de cada período
@@ -134,6 +152,9 @@ a API REST só sobe com o schema pronto.
 6. **Finalizar compra** com um valor e volte ao Estoque para ver as quantidades atualizadas
 7. No histórico, alterne entre semana, mês e período específico, e abra o gráfico no fim da página
 8. Em **Família**, convide um e-mail qualquer e abra o link do convite a partir do log
+9. Em **Manutenções**, cadastre um veículo e uma manutenção com dois serviços, e abra o mês no
+   calendário para ver o ponto vermelho no dia
+10. Em **Relatórios**, escolha "Este mês" e baixe o PDF. O envio por e-mail só aparece no log
 
 ### E-mails em ambiente local
 
@@ -226,7 +247,7 @@ docker compose -f docker-compose.yml up -d                               # sempr
   compra incrementa o estoque uma única vez, e o rateio bloqueia qualquer soma acima do total. O
   item da nota ligado ao estoque soma uma única vez, e excluir a nota ou desfazer o vínculo tira do
   estoque o que ele somou.
-- Os **e-mails** de convite e recuperação de senha são enviados pelo Resend. O Resend só entrega;
+- Os **e-mails** de convite, recuperação de senha e relatório são enviados pelo Resend. O Resend só entrega;
   o conteúdo e a lógica ficam no backend.
 - **Erros do banco nunca chegam crus ao cliente**: a API traduz cada código do Postgres para uma
   resposta própria e registra o resto no log.
@@ -246,7 +267,10 @@ O raciocínio por trás de cada escolha, incluindo as alternativas descartadas, 
 | `stock_items`, `stock_consumption_events` | Itens da despensa e registro de consumo |
 | `purchases`, `purchase_items`, `purchase_splits` | Compras, itens do carrinho (com quanto cada um somou no estoque) e rateio |
 | `purchase_corrections` | Histórico das correções do titular numa compra finalizada |
-| `fiscal_notes` | Nota fiscal da compra, lida pelo QR Code ou informada pela chave ou pelo número |
+| `fiscal_notes` | Nota fiscal de uma compra ou de uma manutenção, lida pelo QR Code ou informada pela chave ou pelo número |
+| `vehicles`, `vehicle_maintenances` | Veículos e manutenções, com data e valor |
+| `maintenance_services`, `vehicle_maintenance_services` | Nomes de serviço já usados e os serviços de cada manutenção |
+| `fiscal_note_items` | Itens da nota de uma manutenção, separados dos itens de compra para não entrar no estoque |
 | `product_links` | Vínculo aprendido entre o produto da nota (loja e código, ou descrição) e o item do estoque |
 | `bill_categories`, `bills`, `bill_splits` | Contas da casa e rateio (próxima fase) |
 | view `shopping_list` | Itens no mínimo, com quantidade sugerida e a seção do item |
@@ -296,7 +320,30 @@ Cada release tem uma tag `vX.Y.Z` no Git. As versões anteriores à 1.3.0 foram 
 retroativamente, sobre os commits que fecharam cada entrega. A linha 1.x começa na primeira
 publicação em produção, com dados reais de uso; antes disso não houve release.
 
-### 1.4.0 · versão atual
+### 1.5.0 · versão atual
+
+Manutenções de veículo, relatórios e leitura de código de barras.
+
+- Aba Manutenções: veículos, manutenções com vários serviços e um só valor, nota fiscal da oficina e
+  calendário por ano, mês e dia. Criar manutenção sem nota e excluir funcionam sem internet
+- Visibilidade como a do combustível: cada pessoa vê os próprios veículos e manutenções, e o titular
+  pode compartilhar com a família inteira
+- Aba Relatórios: custo total, de manutenção e de combustível, com PDF gerado no servidor e envio por
+  e-mail, limitado a 10 por hora e 30 por dia por pessoa
+- Código de barras da NF-e lido pela câmera, em compras e em manutenções, inclusive no iPhone. Ele traz
+  só a chave, sem valor nem itens
+- No celular, Manutenções, Relatórios e Família ficam no menu "Mais"
+- A mesma nota não entra duas vezes na família, nem uma como compra e outra como manutenção
+- Contraste do roxo e do vermelho corrigido no tema escuro
+- Correção: compra registrada depois das 21 horas sem data informada entrava com o dia seguinte
+- Correção: alterações feitas sem internet ficam separadas por pessoa no mesmo aparelho, e o que o
+  servidor recusa fica avisado até a pessoa dispensar
+- Correção: a compra com nota repetida é recusada com aviso, em vez de parecer registrada
+- Correção de segurança: Next.js atualizado para a 16.5.3, que corrige falhas críticas publicadas
+- Correção de segurança: o endereço lido do QR Code só é consultado quando é da SEFAZ. Antes um QR Code
+  forjado fazia o serviço comunica sefaz acessar outro endereço
+
+### 1.4.0
 
 Nota fiscal na compra e itens da nota no estoque.
 

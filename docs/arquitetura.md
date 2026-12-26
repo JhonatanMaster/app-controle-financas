@@ -254,7 +254,9 @@ valor que vinha do `env_file` se perde.
 
 Login, cadastro, recuperação e redefinição de senha, aceite de convite e renovação de sessão são
 alcançáveis sem conta, então são as rotas que um atacante usa para adivinhar senha ou disparar
-e-mail em massa pelo Resend. Elas têm limite por IP; as demais exigem sessão e ficam livres.
+e-mail em massa pelo Resend. Elas têm limite por IP. Das rotas com sessão, só têm limite as que
+custam caro ou saem da aplicação: consulta à SEFAZ (decisão 15), PDF e e-mail de relatório
+(decisão 21).
 
 O ponto delicado é descobrir o IP. Atrás do Traefik, toda conexão chega do endereço do próprio
 proxy, e sem configuração o limite valeria para todos os usuários juntos, de modo que um único
@@ -473,6 +475,68 @@ registrada em `purchase_corrections`:
   que corrigir precisa de internet. Com alterações da compra ainda na fila, os botões esperam a
   sincronização terminar.
 
+### 19. Manutenções de veículo e a nota com dois donos
+
+A nota da oficina é a mesma NF-e ou NFC-e do mercado, então a leitura, a página guardada e o cupom são
+os mesmos. O que muda é o dono. `fiscal_notes` aponta para uma compra ou para uma manutenção, e uma
+restrição do banco exige exatamente um dos dois.
+
+- **Uma tabela só de notas.** A chave única por família vale entre os dois usos, e a mesma nota não
+  vira uma compra e uma manutenção. Uma tabela à parte perderia essa garantia.
+- **Chave em uso sem revelar onde.** A nota de uma manutenção privada não aparece para o resto da
+  família. `nota_ja_registrada` responde só se a chave está em uso, e a compra é recusada antes de ser
+  gravada. A recusa é 422, porque a fila offline lê 409 como alteração já aplicada.
+- **Nova tentativa conferida.** O id da manutenção nasce no aparelho. Repetir o envio igual devolve a
+  que já foi gravada, e repetir com dados diferentes é recusado, para a correção não se perder.
+- **Itens separados.** Os itens da nota de manutenção ficam em `fiscal_note_items`. O estoque e a
+  inflação partem de `purchase_items`, então filtro de óleo não chega a nenhum dos dois, sem depender
+  de um filtro lembrado em cada consulta. Registrar a manutenção como compra com um marcador foi
+  descartado por esse motivo.
+- **Um valor por manutenção.** Vários serviços dividem a mesma nota, e não há como saber quanto custou
+  cada um. Por isso não existe total por serviço.
+- **Visibilidade como a do combustível.** Individual por padrão, compartilhada quando o titular liga
+  `families.manutencoes_compartilhadas`. Compartilhada, qualquer membro lança em qualquer veículo, e
+  cada um altera e exclui só o que lançou. A nota, os itens e os nomes de serviço seguem a
+  visibilidade da manutenção. Com o compartilhamento desligado de novo, quem lançou no carro do outro
+  continua vendo o que lançou.
+- **Nada some com a conta.** Apagar a conta de um membro deixa `created_by` nulo em vez de apagar as
+  manutenções, porque a do casal pode estar no carro do outro.
+- **Prévia guardada no servidor.** A nota é lida antes de salvar, para a pessoa conferir. A API guarda
+  a leitura em memória por 15 minutos, por pessoa, família e chave, e ao salvar o app manda só o
+  conteúdo do QR Code. Itens e total nunca vêm do cliente.
+
+### 20. Leitura de código de barras no navegador
+
+O código de barras da NF-e é um CODE-128 com os 44 números da chave. O Safari não tem o
+`BarcodeDetector`, e o jsQR só lê QR Code. O leitor usa, nesta ordem, o detector do navegador, o
+`zxing-wasm` e o jsQR.
+
+- **O wasm sai do próprio app.** O pacote buscaria o arquivo num CDN. `scripts/copiar-wasm.mjs` copia
+  para `public/wasm` antes de cada build, com a versão no nome, para o cache nunca misturar versões.
+- **Os dois formatos são sempre procurados.** O seletor troca só a moldura. Código de barras que não é
+  uma chave válida é ignorado e a leitura continua.
+- **Só a chave.** Sem o hash do QR Code a SEFAZ exige captcha, então o código de barras não traz valor
+  nem itens.
+- **Endereço conferido antes da consulta.** O QR Code pode trazer qualquer endereço. Só o que termina
+  em `.gov.br` chega ao serviço comunica sefaz, que roda dentro de uma rede de casa.
+
+### 21. Relatórios somados no banco, PDF e e-mail feitos no servidor
+
+- **Soma no banco.** O PostgREST corta listas em mil linhas, e um total feito sobre a lista cortada
+  sairia errado em silêncio. Cada relatório é uma função que devolve um único JSON. As funções são
+  `security invoker`, então cada pessoa soma só o que pode ver, e a resposta avisa quando o
+  combustível ou as manutenções estão no modo individual.
+- **O que entra.** Compras finalizadas pela data da compra e pelo valor inteiro, porque o rateio só
+  divide quem paga. Compra sem valor fica fora da soma e é contada à parte. Compra aberta não entra.
+- **PDF no servidor.** Se o app mandasse o PDF pronto para anexar, qualquer conta enviaria um arquivo
+  qualquer pelo nosso remetente. O cliente manda só o tipo, o período, o veículo e o destinatário. O
+  `pdfkit` desenha sem navegador, o que mantém a imagem Docker pequena.
+- **Limites.** O envio aceita um destinatário e vai até 10 por hora e 30 por dia por pessoa, além do
+  limite por IP. A falha do Resend devolve a vaga, mas as tentativas têm teto próprio. O período vai
+  até 5 anos e o PDF até 10 mil linhas, e o desenho cede a vez para as outras requisições.
+- **Nome sem link.** O nome da pessoa e da família aparece no e-mail e é texto livre. Os sinais que
+  formariam um endereço são removidos, para ninguém divulgar golpe pelo remetente do app.
+
 ## Modelo de dados
 
 | Entidade | Papel |
@@ -486,7 +550,10 @@ registrada em `purchase_corrections`:
 | `purchases` / `purchase_items` | Compras e seus itens, de reposição ou avulsas. `stock_added` guarda quanto cada item somou de fato no estoque |
 | `purchase_splits` | Contribuição de cada pessoa numa compra |
 | `purchase_corrections` | Histórico das correções do titular numa compra finalizada, com o antes, o depois e o que mudou no estoque. Só leitura pela API |
-| `fiscal_notes` | Nota fiscal de uma compra: lida pelo QR Code, com itens e a página da SEFAZ, ou informada pela chave ou pelo número |
+| `vehicles` / `vehicle_maintenances` | Veículos e manutenções, cada uma com um valor |
+| `maintenance_services` / `vehicle_maintenance_services` | Nomes de serviço de cada pessoa e os serviços de cada manutenção |
+| `fiscal_note_items` | Itens da nota de uma manutenção, fora do estoque e da inflação |
+| `fiscal_notes` | Nota fiscal de uma compra ou de uma manutenção: lida pelo QR Code, com itens e a página da SEFAZ, ou informada pela chave ou pelo número |
 | `product_links` | Vínculo aprendido entre o produto da nota (CNPJ e código, ou descrição) e o item do estoque, com o fator ou a marca de ignorado |
 | `bill_categories` / `bills` / `bill_splits` | Contas da casa e rateio |
 
@@ -524,6 +591,9 @@ uma compra finalizada e o cancelamento de uma compra aberta. Só o titular convi
 membros, corrige compra finalizada, exclui compra finalizada e exclui ou tira a nota lida pelo QR
 Code.
 
+Combustível e manutenções são a exceção. Cada pessoa vê os próprios registros, e só o titular liga o
+compartilhamento, separado para cada um. Mesmo compartilhado, cada um altera e exclui só o que lançou.
+
 ## Roadmap
 
 A base (estoque, compras e acesso multi família) está entregue. A próxima fase completa a parte
@@ -560,5 +630,13 @@ A ordem importa: os comparativos dependem dos dados produzidos pelas duas etapas
   compra e o histórico, não a quantidade em estoque.
 - A inflação da sua casa só enxerga produtos das notas lidas pelo QR Code e ligados ao estoque.
   Compras registradas à mão, sem nota ou só com a chave, não entram na conta (decisão 17).
+- O código de barras precisa aparecer quase reto na imagem. Muito inclinado ele não é lido, e a foto ou
+  a digitação da chave resolvem.
+- A NFS-e, nota de serviço da prefeitura, não é lida. A manutenção aceita só o número dela.
+- Mudar o valor de uma manutenção não deixa histórico, diferente da compra.
+- Um gasto digitado à mão como compra e também como manutenção conta duas vezes no custo total. Só a
+  chave da nota protege contra a repetição.
+- Prévias de nota e limites de envio de relatório ficam na memória da API e recomeçam quando ela
+  reinicia, como a fila do relay.
 - Não há gestão de grupos de mercado além da criação: renomear, reordenar e excluir ficaram fora
   do escopo inicial. Excluir um grupo pelo banco devolve os itens para a seção "Outros".
