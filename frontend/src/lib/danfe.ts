@@ -10,7 +10,7 @@
  * carregamento das demais telas.
  */
 
-import type { FiscalNote, PurchaseItem } from "./types";
+import type { FiscalNote, ItemDaNota } from "./types";
 import { formatarChave, formatarCnpj, portalDeConsulta, quantidadeLegivel, siglaDaUf, unidadeLegivel } from "./nota-fiscal";
 
 export type ItemDoCupom = {
@@ -73,8 +73,8 @@ function enderecoDeConsulta(nota: FiscalNote): string | null {
   }
 }
 
-/** Organiza a nota e os itens da compra no conteudo de cada divisao do cupom */
-export function montarCupom(nota: FiscalNote, itens: PurchaseItem[]): Cupom {
+/** Organiza a nota e os itens no conteudo de cada divisao do cupom */
+export function montarCupom(nota: FiscalNote, itens: ItemDaNota[]): Cupom {
   const somaDosItens = itens.reduce((acc, it) => acc + (it.total_price ?? it.quantity * (it.unit_price ?? 0)), 0);
   const valorAPagar = nota.total_value ?? somaDosItens - (nota.discount_value ?? 0);
 

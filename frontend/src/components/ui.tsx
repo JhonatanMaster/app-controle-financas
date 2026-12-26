@@ -112,9 +112,9 @@ export function InputMoeda({ label, name, value, onValueChange, error, hint, req
   );
 }
 
-type SelectProps = SelectHTMLAttributes<HTMLSelectElement> & { label?: string; hint?: string };
+type SelectProps = SelectHTMLAttributes<HTMLSelectElement> & { label?: string; error?: string; hint?: string };
 
-export const Select = forwardRef<HTMLSelectElement, SelectProps>(function Select({ label, hint, className, id, children, ...rest }, ref) {
+export const Select = forwardRef<HTMLSelectElement, SelectProps>(function Select({ label, error, hint, className, id, children, ...rest }, ref) {
   const selectId = id ?? rest.name;
   return (
     <label className="block min-w-0" htmlFor={selectId}>
@@ -123,14 +123,16 @@ export const Select = forwardRef<HTMLSelectElement, SelectProps>(function Select
         ref={ref}
         id={selectId}
         className={cx(
-          "h-11 w-full min-w-0 rounded-xl border border-line bg-surface px-3 text-base text-ink outline-none transition focus:border-brand focus:ring-2 focus:ring-brand/20",
+          "h-11 w-full min-w-0 rounded-xl border bg-surface px-3 text-base text-ink outline-none transition focus:border-brand focus:ring-2 focus:ring-brand/20",
+          error ? "border-red-500" : "border-line",
           className,
         )}
         {...rest}
       >
         {children}
       </select>
-      {hint ? <span className="mt-1 block text-xs text-muted">{hint}</span> : null}
+      {error ? <span className="mt-1 block text-xs text-signal">{error}</span> : null}
+      {hint && !error ? <span className="mt-1 block text-xs text-muted">{hint}</span> : null}
     </label>
   );
 });

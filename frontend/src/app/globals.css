@@ -47,6 +47,22 @@
   --color-brand-ink: var(--brand-ink);
   --color-signal: var(--signal);
   --font-sans: var(--font-geist-sans);
+
+  --animate-surgir: surgir 160ms ease-out;
+  --animate-abrir-mes: abrir-mes 240ms cubic-bezier(0.2, 0.8, 0.2, 1);
+
+  @keyframes surgir {
+    from {
+      opacity: 0;
+    }
+  }
+  /* O mes cresce a partir de onde foi tocado na visao do ano */
+  @keyframes abrir-mes {
+    from {
+      opacity: 0;
+      transform: scale(0.4);
+    }
+  }
 }
 
 html,
@@ -60,6 +76,11 @@ body {
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
   -webkit-tap-highlight-color: transparent;
+}
+
+/* Com um dialogo aberto, arrastar o dedo nele nao pode rolar a pagina de tras */
+html:has(dialog[open]) {
+  overflow: hidden;
 }
 
 input[type="number"]::-webkit-outer-spin-button,

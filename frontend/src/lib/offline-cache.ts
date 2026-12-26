@@ -46,6 +46,10 @@ export function comCacheDaFamilia<T>(familyId: string, caminho: string) {
 export const LISTA_ITENS_DO_ESTOQUE = "/stock-items";
 export const LISTA_GRUPOS = "/stock-groups";
 
+/** Listas que o registro de manutencao precisa para funcionar sem sinal */
+export const LISTA_VEICULOS = "/vehicles";
+export const LISTA_SERVICOS = "/maintenance-services";
+
 /**
  * Guarda no aparelho as listas que a compra usa sem sinal. Sem isto elas so eram guardadas ao
  * abrir a tela de estoque ou o proprio formulario com rede, e o caso comum e o contrario, montar
@@ -53,7 +57,16 @@ export const LISTA_GRUPOS = "/stock-groups";
  * chamar a qualquer momento e seguro.
  */
 export function preaquecerListasDaCompra(familyId: string): void {
-  for (const caminho of [LISTA_ITENS_DO_ESTOQUE, LISTA_GRUPOS]) {
+  preaquecer(familyId, [LISTA_ITENS_DO_ESTOQUE, LISTA_GRUPOS]);
+}
+
+/** O mesmo para a manutencao, que costuma ser anotada na oficina antes de a tela ter sido aberta */
+export function preaquecerListasDaManutencao(familyId: string): void {
+  preaquecer(familyId, [LISTA_VEICULOS, LISTA_SERVICOS]);
+}
+
+function preaquecer(familyId: string, caminhos: string[]) {
+  for (const caminho of caminhos) {
     comCacheDaFamilia(familyId, caminho).catch(() => undefined);
   }
 }

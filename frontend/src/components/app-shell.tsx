@@ -2,11 +2,12 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useSession } from "@/lib/session";
 import { limparDadosOffline } from "@/lib/offline-db";
-import { preaquecerListasDaCompra } from "@/lib/offline-cache";
+import { preaquecerListasDaCompra, preaquecerListasDaManutencao } from "@/lib/offline-cache";
 import { useEstadoSincronizacao } from "@/lib/sync";
+import { Dialogo } from "./dialogo";
 import { BannerSincronizacao } from "./sincronizacao";
 import { Spinner } from "./ui";
 
@@ -15,14 +16,27 @@ const NAV = [
   { href: "/app/estoque", label: "Estoque", icon: BoxIcon },
   { href: "/app/compras", label: "Compras", icon: CartIcon },
   { href: "/app/combustivel", label: "Combustível", icon: FuelIcon },
+  { href: "/app/manutencoes", label: "Manutenções", icon: WrenchIcon },
   { href: "/app/familia", label: "Família", icon: UsersIcon },
 ];
+
+// Sete itens nao cabem na barra do celular, entao os do dia a dia ficam nela e o resto vai para o Mais
+const NAV_DA_BARRA = NAV.slice(0, 4);
+const NAV_DO_MAIS = NAV.slice(4);
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const { me, loading, family, logout } = useSession();
   const router = useRouter();
   const pathname = usePathname();
   const { pendentes, avisos } = useEstadoSincronizacao();
+  const [maisAberto, setMaisAberto] = useState(false);
+
+  // Cobre tambem o botao voltar do aparelho, que troca a tela sem tocar em nenhum item da folha
+  const [rotaAnterior, setRotaAnterior] = useState(pathname);
+  if (pathname !== rotaAnterior) {
+    setRotaAnterior(pathname);
+    setMaisAberto(false);
+  }
 
   useEffect(() => {
     if (!loading && !me) router.replace("/login");
@@ -34,10 +48,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   // em casa, antes de a pessoa ir ao mercado. Ao voltar a conexao, aproveita para atualizar
   useEffect(() => {
     if (!familyId) return;
-    preaquecerListasDaCompra(familyId);
-    const aoVoltarARede = () => preaquecerListasDaCompra(familyId);
-    window.addEventListener("online", aoVoltarARede);
-    return () => window.removeEventListener("online", aoVoltarARede);
+    const preaquecer = () => {
+      preaquecerListasDaCompra(familyId);
+      preaquecerListasDaManutencao(familyId);
+    };
+    preaquecer();
+    window.addEventListener("online", preaquecer);
+    return () => window.removeEventListener("online", preaquecer);
   }, [familyId]);
 
   // Sair apaga o que estava na fila, entao so segue depois de confirmar que a pessoa sabe disso
@@ -52,6 +69,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   if (loading || !me) return <Spinner />;
 
   const isActive = (href: string) => (href === "/app" ? pathname === "/app" : pathname.startsWith(href));
+  const maisAtivo = NAV_DO_MAIS.some(({ href }) => isActive(href));
 
   return (
     <div className="flex min-h-screen w-full">
@@ -62,6 +80,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <Link
               key={href}
               href={href}
+              aria-current={isActive(href) ? "page" : undefined}
               className={`flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition ${
                 isActive(href) ? "bg-brand-soft text-brand-ink" : "text-muted hover:bg-surface-2 hover:text-ink"
               }`}
@@ -95,10 +114,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </main>
 
         <nav className="fixed inset-x-0 bottom-0 z-10 flex border-t border-line bg-surface/95 pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden">
-          {NAV.map(({ href, label, icon: Icon }) => (
+          {NAV_DA_BARRA.map(({ href, label, icon: Icon }) => (
             <Link
               key={href}
               href={href}
+              aria-current={isActive(href) ? "page" : undefined}
               className={`flex flex-1 flex-col items-center gap-0.5 py-2.5 text-[11px] font-medium ${
                 isActive(href) ? "text-brand-ink" : "text-muted"
               }`}
@@ -107,7 +127,41 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               {label}
             </Link>
           ))}
+          <button
+            type="button"
+            aria-haspopup="dialog"
+            aria-expanded={maisAberto}
+            aria-current={maisAtivo ? "true" : undefined}
+            onClick={() => setMaisAberto(true)}
+            className={`flex flex-1 flex-col items-center gap-0.5 py-2.5 text-[11px] font-medium ${
+              maisAtivo ? "text-brand-ink" : "text-muted"
+            }`}
+          >
+            <MoreIcon className="h-5 w-5" />
+            Mais
+          </button>
         </nav>
+
+        {maisAberto ? (
+          <Dialogo titulo="Mais" onClose={() => setMaisAberto(false)}>
+            <nav className="-mx-2 flex flex-col gap-1">
+              {NAV_DO_MAIS.map(({ href, label, icon: Icon }) => (
+                <Link
+                  key={href}
+                  href={href}
+                  aria-current={isActive(href) ? "page" : undefined}
+                  onClick={() => setMaisAberto(false)}
+                  className={`flex min-h-14 items-center gap-3 rounded-xl px-3 text-base font-medium transition ${
+                    isActive(href) ? "bg-brand-soft text-brand-ink" : "text-ink hover:bg-surface-2"
+                  }`}
+                >
+                  <Icon className="h-5 w-5" />
+                  {label}
+                </Link>
+              ))}
+            </nav>
+          </Dialogo>
+        ) : null}
       </div>
     </div>
   );
@@ -157,6 +211,22 @@ function FuelIcon({ className }: IconProps) {
       <path d="M3 21h12" />
       <path d="M15 10h2a2 2 0 0 1 2 2v5a1.5 1.5 0 0 0 3 0V7.8L19 5" />
       <path d="M7 8h4" />
+    </svg>
+  );
+}
+function WrenchIcon({ className }: IconProps) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.8-3.8a6 6 0 0 1-7.9 7.9l-6.9 6.9a2.1 2.1 0 0 1-3-3l6.9-6.9a6 6 0 0 1 7.9-7.9Z" />
+    </svg>
+  );
+}
+function MoreIcon({ className }: IconProps) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <circle cx="5" cy="12" r="1" />
+      <circle cx="12" cy="12" r="1" />
+      <circle cx="19" cy="12" r="1" />
     </svg>
   );
 }
