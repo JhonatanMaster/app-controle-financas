@@ -99,3 +99,33 @@ export function custoDosUltimosMeses<T>(
     };
   });
 }
+
+export type AtalhoDePeriodo = "mes_anterior" | "este_mes" | "tres_meses";
+
+/**
+ * Datas do atalho, contadas a partir de hoje no fuso do aparelho. Este mes vai ate hoje, e os outros
+ * dois so tem meses completos.
+ */
+export function periodoDoAtalho(atalho: AtalhoDePeriodo, hoje: Date): { de: string; ate: string } {
+  if (atalho === "este_mes") return { de: toIsoDate(startOfMonth(hoje)), ate: toIsoDate(hoje) };
+  // O dia zero de um mes e o ultimo do mes anterior
+  const ate = new Date(hoje.getFullYear(), hoje.getMonth(), 0);
+  return { de: toIsoDate(addMonths(hoje, atalho === "tres_meses" ? -3 : -1)), ate: toIsoDate(ate) };
+}
+
+const ANOS_DO_PERIODO = 5;
+
+/** O que impede o periodo de virar relatorio, com o campo a corrigir. Mesmos limites da API */
+export function erroDoPeriodo(de: string, ate: string): { campo: "de" | "ate"; mensagem: string } | null {
+  for (const [campo, data] of [["de", de], ["ate", ate]] as const) {
+    if (!data) return { campo, mensagem: "Informe a data." };
+    if (data < "1900-01-01" || data > "2100-12-31") return { campo, mensagem: "Informe uma data entre 1900 e 2100." };
+  }
+  if (de > ate) return { campo: "ate", mensagem: "A data final deve ser igual ou depois da inicial." };
+
+  const inicio = parseIsoDate(de);
+  const limite = new Date(inicio.getFullYear() + ANOS_DO_PERIODO, inicio.getMonth(), inicio.getDate());
+  // De 29 de fevereiro o JavaScript pula para 1 de marco, e a API conta ate 28 de fevereiro
+  if (limite.getMonth() !== inicio.getMonth()) limite.setDate(0);
+  return ate >= toIsoDate(limite) ? { campo: "ate", mensagem: "O período pode ter até 5 anos." } : null;
+}

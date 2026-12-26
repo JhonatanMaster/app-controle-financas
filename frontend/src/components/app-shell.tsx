@@ -17,6 +17,7 @@ const NAV = [
   { href: "/app/compras", label: "Compras", icon: CartIcon },
   { href: "/app/combustivel", label: "Combustível", icon: FuelIcon },
   { href: "/app/manutencoes", label: "Manutenções", icon: WrenchIcon },
+  { href: "/app/relatorios", label: "Relatórios", icon: DocumentIcon },
   { href: "/app/familia", label: "Família", icon: UsersIcon },
 ];
 
@@ -218,6 +219,16 @@ function WrenchIcon({ className }: IconProps) {
   return (
     <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
       <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.8-3.8a6 6 0 0 1-7.9 7.9l-6.9 6.9a2.1 2.1 0 0 1-3-3l6.9-6.9a6 6 0 0 1 7.9-7.9Z" />
+    </svg>
+  );
+}
+function DocumentIcon({ className }: IconProps) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8Z" />
+      <path d="M14 3v5h5" />
+      <path d="M9 13h6" />
+      <path d="M9 17h6" />
     </svg>
   );
 }

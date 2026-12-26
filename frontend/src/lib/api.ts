@@ -55,7 +55,8 @@ async function tryRefresh(): Promise<boolean> {
   return refreshing;
 }
 
-export async function api<T = unknown>(path: string, options: Options = {}): Promise<T> {
+/** Chama a API renovando a sessao quando ela expirou, e transforma resposta de erro em ApiError */
+async function requisitar(path: string, options: Options): Promise<Response> {
   let res = await rawFetch(path, options);
 
   if (res.status === 401 && !ROTAS_SEM_REFRESH.some((rota) => path.startsWith(rota))) {
@@ -75,6 +76,23 @@ export async function api<T = unknown>(path: string, options: Options = {}): Pro
     throw new ApiError(res.status, message, data);
   }
 
+  return res;
+}
+
+export async function api<T = unknown>(path: string, options: Options = {}): Promise<T> {
+  const res = await requisitar(path, options);
   if (res.status === 204) return undefined as T;
   return (await res.json()) as T;
+}
+
+/**
+ * Baixa um arquivo da API, com a mesma renovacao de sessao e os mesmos erros de api().
+ *
+ * @param nomePadrao Usado se a resposta nao trouxer o nome do arquivo.
+ */
+export async function apiArquivo(path: string, nomePadrao: string, signal?: AbortSignal): Promise<File> {
+  const res = await requisitar(path, { signal });
+  const nome = res.headers.get("content-disposition")?.match(/filename="([^"]+)"/)?.[1] ?? nomePadrao;
+  const blob = await res.blob();
+  return new File([blob], nome, { type: blob.type });
 }
