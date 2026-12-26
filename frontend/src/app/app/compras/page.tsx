@@ -8,7 +8,7 @@ import { useFamilyData } from "@/lib/use-family-data";
 import { umSo, type PurchaseSummary, type ShoppingListItem } from "@/lib/types";
 import { formatBRL, formatDate, formatQty } from "@/lib/format";
 import { groupIntoSections, shouldShowHeaders } from "@/lib/group-items";
-import { custoDosUltimosMeses, grupoDoRegistro, type GroupBy } from "@/lib/periods";
+import { custoDosUltimosMeses, grupoDoRegistro, toIsoDate, type GroupBy } from "@/lib/periods";
 import { erroDaNotaInformada, nomeDoModelo } from "@/lib/nota-fiscal";
 import { MonthlyCostChart } from "@/components/monthly-cost-chart";
 import { CampoNotaFiscal } from "@/components/campo-nota-fiscal";
@@ -92,7 +92,8 @@ export default function ComprasPage() {
     try {
       const res = await api<{ purchase: { id: string } }>(`/families/${familyId}/purchases`, {
         method: "POST",
-        body: { type: "reposicao", fromShoppingList: true },
+        // Sem a data a API usa o dia em UTC, que a noite no Brasil ja e o seguinte
+        body: { type: "reposicao", purchaseDate: toIsoDate(new Date()), fromShoppingList: true },
       });
       router.push(`/app/compras/${res.purchase.id}`);
     } catch (err) {
@@ -313,7 +314,7 @@ export default function ComprasPage() {
 
 function AvulsaForm({ familyId, onDone }: { familyId: string; onDone: (id: string, detailed: boolean) => void }) {
   const [mode, setMode] = useState<"simples" | "detalhada">("simples");
-  const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
+  const [date, setDate] = useState(() => toIsoDate(new Date()));
   const [value, setValue] = useState<number | null>(null);
   const [notes, setNotes] = useState("");
   const [notaFiscal, setNotaFiscal] = useState("");

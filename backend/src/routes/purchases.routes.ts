@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 import { requireAuth } from "../lib/auth-context.js";
+import { hojeEmBrasilia } from "../lib/datas.js";
 import { replyWithDbError } from "../lib/db-errors.js";
 import { groupBelongsToFamily } from "../lib/stock-groups.js";
 import { avisoDaNota, responderNotaRecusada, salvarNotaDaCompra, validarNotaInformada } from "../lib/notas-fiscais.js";
@@ -184,7 +185,7 @@ export async function purchasesRoutes(app: FastifyInstance) {
       .insert({
         family_id: familyId,
         type: body.type,
-        purchase_date: body.purchaseDate ?? new Date().toISOString().slice(0, 10),
+        purchase_date: body.purchaseDate ?? hojeEmBrasilia(),
         notes: body.notes ?? null,
         total_value: hasValue ? body.totalValue : null,
         value_status: hasValue ? "definido" : "pendente",

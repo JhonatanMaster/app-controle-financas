@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 import { requireAuth } from "../lib/auth-context.js";
+import { hojeEmBrasilia } from "../lib/datas.js";
 import { replyWithDbError } from "../lib/db-errors.js";
 import { importSchema, lerNota, LIMITE_IMPORTACAO, paraGravacao } from "../lib/leitura-da-nota.js";
 import { interpretarQrCode } from "../lib/nfce.js";
@@ -129,6 +130,8 @@ export async function fiscalNotesRoutes(app: FastifyInstance) {
       const status = nota ? "importada" : "so_chave";
 
       const gravacao = paraGravacao(resultado.leitura);
+      // A chave sozinha nao traz o dia da emissao
+      gravacao.p_nota.purchase_date ??= hojeEmBrasilia();
 
       const { data: purchaseId, error } = await ctx.supabase.rpc("importar_nota_fiscal", {
         p_family_id: familyId,
