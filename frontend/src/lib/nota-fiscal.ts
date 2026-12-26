@@ -36,6 +36,11 @@ function digitoVerificador(primeiros43: string) {
   return resto < 2 ? 0 : 11 - resto;
 }
 
+/** Confere os 44 numeros e o digito verificador da chave de acesso, sem espacos */
+export function chaveValida(chave: string) {
+  return /^\d{44}$/.test(chave) && digitoVerificador(chave.slice(0, 43)) === Number(chave[43]);
+}
+
 /**
  * Tira a chave do texto lido no QR Code. Na versao 2 ela e o primeiro campo do parametro p, na
  * versao 1 vem em chNFe. Se o texto nao for URL, devolve como veio.
@@ -59,7 +64,7 @@ export function erroDaNotaInformada(texto: string): string | null {
   if (!/^[\d\s.]+$/.test(limpo)) return "Use só números: a chave de 44 dígitos ou o número da nota";
   const digitos = limpo.replace(/\D/g, "");
   if (digitos.length === 44) {
-    return digitoVerificador(digitos.slice(0, 43)) === Number(digitos[43]) ? null : "Chave inválida. Confira os 44 números.";
+    return chaveValida(digitos) ? null : "Chave inválida. Confira os 44 números.";
   }
   if (digitos.length >= 1 && digitos.length <= 9 && Number(digitos) > 0) return null;
   return `A chave tem 44 números, e foram digitados ${digitos.length}`;

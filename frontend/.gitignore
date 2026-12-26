@@ -20,6 +20,9 @@
 # production
 /build
 
+# copiado do zxing-wasm a cada dev e build
+/public/wasm/
+
 # misc
 .DS_Store
 *.pem

@@ -135,6 +135,41 @@ export const Select = forwardRef<HTMLSelectElement, SelectProps>(function Select
   );
 });
 
+/**
+ * Escolha entre poucas opcoes que trocam o que aparece logo abaixo, como o modo de leitura da nota.
+ */
+export function Segmentado<T extends string | number>({
+  rotulo,
+  opcoes,
+  valor,
+  onChange,
+}: {
+  /** Nome do grupo para o leitor de tela */
+  rotulo: string;
+  opcoes: { valor: T; texto: string }[];
+  valor: T;
+  onChange: (valor: T) => void;
+}) {
+  return (
+    <div role="group" aria-label={rotulo} className="flex gap-2 rounded-xl bg-surface-2 p-1 text-sm">
+      {opcoes.map((opcao) => (
+        <button
+          key={opcao.valor}
+          type="button"
+          aria-pressed={valor === opcao.valor}
+          onClick={() => onChange(opcao.valor)}
+          className={cx(
+            "min-h-10 flex-1 rounded-lg px-1 font-medium transition",
+            valor === opcao.valor ? "bg-surface text-ink shadow-sm" : "text-muted",
+          )}
+        >
+          {opcao.texto}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 export function SectionHeader({ children }: { children: React.ReactNode }) {
   return (
     <div className="bg-surface-2 px-4 py-2 text-xs font-semibold uppercase tracking-wide text-muted">{children}</div>

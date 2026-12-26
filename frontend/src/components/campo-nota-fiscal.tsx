@@ -2,12 +2,12 @@
 
 import { useState } from "react";
 import { chaveDoQrCode, erroDaNotaInformada, formatarChave } from "@/lib/nota-fiscal";
-import { LeitorQrCode } from "@/components/leitor-qrcode";
-import { Button, Input } from "@/components/ui";
+import { LeitorDeCodigo, MODOS_DO_LEITOR, type ModoDoLeitor } from "@/components/leitor-de-codigo";
+import { Button, Input, Segmentado } from "@/components/ui";
 
 /**
  * Campo da nota fiscal, que aceita a chave de 44 numeros ou so o numero da nota. O QR Code do cupom
- * traz a chave, entao ler pela camera evita digitar os 44 numeros. Nada e consultado na SEFAZ.
+ * e o codigo de barras da NFe trazem a chave, entao ler pela camera evita digitar os 44 numeros. Nada e consultado na SEFAZ.
  */
 export function CampoNotaFiscal({
   value,
@@ -19,6 +19,7 @@ export function CampoNotaFiscal({
   autoFocus?: boolean;
 }) {
   const [lendo, setLendo] = useState(false);
+  const [modo, setModo] = useState<ModoDoLeitor>("qrcode");
   const erro = erroDaNotaInformada(value);
   const digitos = value.replace(/\D/g, "").length;
 
@@ -37,15 +38,19 @@ export function CampoNotaFiscal({
         hint={!erro && digitos > 9 ? `${digitos} de 44 números` : undefined}
       />
       <Button type="button" size="sm" variant="ghost" className="self-start" onClick={() => setLendo((v) => !v)}>
-        {lendo ? "Fechar câmera" : "Ler a chave pelo QR Code do cupom"}
+        {lendo ? "Fechar câmera" : "Ler a nota pela câmera"}
       </Button>
       {lendo ? (
-        <LeitorQrCode
-          onLido={(texto) => {
-            onChange(formatarChave(chaveDoQrCode(texto).replace(/\D/g, "")));
-            setLendo(false);
-          }}
-        />
+        <>
+          <Segmentado rotulo="Tipo de código" opcoes={MODOS_DO_LEITOR} valor={modo} onChange={setModo} />
+          <LeitorDeCodigo
+            modo={modo}
+            onLido={(nota) => {
+              onChange(formatarChave(chaveDoQrCode(nota.conteudo).replace(/\D/g, "")));
+              setLendo(false);
+            }}
+          />
+        </>
       ) : null}
     </div>
   );

@@ -1,23 +1,30 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { api, ApiError } from "@/lib/api";
 import { formatBRL } from "@/lib/format";
 import { chaveDoQrCode } from "@/lib/nota-fiscal";
+import type { NotaEscaneada } from "@/lib/leitor-codigos";
 import type { ResultadoDaImportacao } from "@/lib/types";
 import { ConferirItens } from "@/components/conferir-itens";
-import { LeitorQrCode } from "@/components/leitor-qrcode";
-import { Alert, Button, Input } from "@/components/ui";
+import { LeitorDeCodigo, MODOS_DO_LEITOR, type ModoDoLeitor } from "@/components/leitor-de-codigo";
+import { Alert, Button, Input, Segmentado } from "@/components/ui";
 
 type Falha =
   | { tipo: "repetida"; mensagem: string; purchaseId: string }
+  | { tipo: "em_manutencao"; mensagem: string; maintenanceId: string }
   | { tipo: "sefaz"; mensagem: string; conteudo: string }
   | { tipo: "erro"; mensagem: string };
 
+type Modo = ModoDoLeitor | "chave";
+
+const MODOS: { valor: Modo; texto: string }[] = [...MODOS_DO_LEITOR, { valor: "chave", texto: "Digitar" }];
+
 /**
- * Registra uma compra a partir da nota fiscal. A pessoa le o QR Code do cupom pela camera, por foto,
- * cola o link do QR Code ou digita os 44 numeros da chave. A API consulta a SEFAZ e devolve a compra
- * ja com itens, total e forma de pagamento.
+ * Registra uma compra a partir da nota fiscal. A pessoa le o QR Code ou o codigo de barras pela camera
+ * ou por foto, cola o link do QR Code ou digita os 44 numeros da chave. Com o QR Code a API consulta a
+ * SEFAZ e devolve a compra ja com itens, total e forma de pagamento. A chave sozinha nao traz nada disso.
  */
 export function ImportarNotaDialog({
   familyId,
@@ -28,13 +35,31 @@ export function ImportarNotaDialog({
   onClose: () => void;
   onImportada: (purchaseId: string) => void;
 }) {
-  const [modo, setModo] = useState<"camera" | "chave">("camera");
+  const router = useRouter();
+  const [modo, setModo] = useState<Modo>("qrcode");
   const [chave, setChave] = useState("");
   const [enviando, setEnviando] = useState(false);
   const [falha, setFalha] = useState<Falha | null>(null);
   const [concluida, setConcluida] = useState<ResultadoDaImportacao | null>(null);
   // Remonta o leitor para ler de novo depois de uma falha
   const [leitura, setLeitura] = useState(0);
+  // Chave de NFCe lida das barras, esperando a pessoa decidir se prefere o QR Code
+  const [chaveDoCupom, setChaveDoCupom] = useState<string | null>(null);
+
+  function trocarModo(novo: Modo) {
+    setModo(novo);
+    setFalha(null);
+    setChaveDoCupom(null);
+  }
+
+  // No cupom o QR Code esta ali do lado e traz os itens, entao vale oferecer antes de registrar a
+  // compra vazia. A NFe em folha costuma vir sem QR Code, e segue direto
+  function aoLer(nota: NotaEscaneada) {
+    // As barras tambem sao lidas com a moldura do QR Code, e os textos da tela seguem o que foi lido
+    if (nota.origem === "barras") setModo("barras");
+    if (nota.origem === "barras" && nota.modelo === 65) setChaveDoCupom(nota.conteudo);
+    else importar(nota.conteudo);
+  }
 
   async function importar(conteudo: string, apenasChave = false) {
     setFalha(null);
@@ -48,6 +73,8 @@ export function ImportarNotaDialog({
     } catch (err) {
       if (err instanceof ApiError && err.status === 409 && typeof err.data?.purchaseId === "string") {
         setFalha({ tipo: "repetida", mensagem: err.message, purchaseId: err.data.purchaseId });
+      } else if (err instanceof ApiError && err.status === 409 && typeof err.data?.maintenanceId === "string") {
+        setFalha({ tipo: "em_manutencao", mensagem: err.message, maintenanceId: err.data.maintenanceId });
       } else if (err instanceof ApiError && err.data?.podeRegistrarSoChave) {
         setFalha({ tipo: "sefaz", mensagem: err.message, conteudo });
       } else {
@@ -88,7 +115,11 @@ export function ImportarNotaDialog({
             <h2 id="importar-nota-titulo" className="text-lg font-semibold text-ink">
               Registrar pela nota fiscal
             </h2>
-            <p className="mt-1 text-sm text-muted">Os itens, o total e a forma de pagamento vêm direto da SEFAZ.</p>
+            <p className="mt-1 text-sm text-muted">
+              {modo === "barras"
+                ? "O código de barras traz só a chave. A compra entra sem os itens, e você informa o valor depois."
+                : "Os itens, o total e a forma de pagamento vêm direto da SEFAZ."}
+            </p>
           </div>
           <Button size="sm" variant="ghost" onClick={onClose} aria-label="Fechar">
             ✕
@@ -138,21 +169,7 @@ export function ImportarNotaDialog({
           </div>
         ) : (
           <div className="flex flex-col gap-4">
-            <div className="flex gap-2 rounded-xl bg-surface-2 p-1 text-sm">
-              {(["camera", "chave"] as const).map((m) => (
-                <button
-                  key={m}
-                  type="button"
-                  onClick={() => {
-                    setModo(m);
-                    setFalha(null);
-                  }}
-                  className={`flex-1 rounded-lg py-2 font-medium transition ${modo === m ? "bg-surface text-ink shadow-sm" : "text-muted"}`}
-                >
-                  {m === "camera" ? "Ler QR Code" : "Digitar ou colar"}
-                </button>
-              ))}
-            </div>
+            <Segmentado rotulo="Como informar a nota" opcoes={MODOS} valor={modo} onChange={trocarModo} />
 
             {falha ? (
               <div className="flex flex-col gap-2">
@@ -162,12 +179,17 @@ export function ImportarNotaDialog({
                     Abrir a compra desta nota
                   </Button>
                 ) : null}
+                {falha.tipo === "em_manutencao" ? (
+                  <Button variant="secondary" onClick={() => router.push(`/app/manutencoes/${falha.maintenanceId}`)}>
+                    Abrir a manutenção desta nota
+                  </Button>
+                ) : null}
                 {falha.tipo === "sefaz" ? (
                   <Button variant="secondary" loading={enviando} onClick={() => importar(falha.conteudo, true)}>
                     Registrar só com a chave
                   </Button>
                 ) : null}
-                {modo === "camera" ? (
+                {modo !== "chave" ? (
                   <Button
                     variant="ghost"
                     onClick={() => {
@@ -175,7 +197,7 @@ export function ImportarNotaDialog({
                       setLeitura((n) => n + 1);
                     }}
                   >
-                    Ler outro QR Code
+                    Ler outra nota
                   </Button>
                 ) : null}
               </div>
@@ -184,10 +206,27 @@ export function ImportarNotaDialog({
             {enviando ? (
               <div className="flex flex-col items-center gap-3 py-8 text-center">
                 <span className="h-7 w-7 animate-spin rounded-full border-2 border-brand/30 border-t-brand" />
-                <p className="text-sm text-muted">Consultando a nota na SEFAZ…</p>
+                <p className="text-sm text-muted">{modo === "barras" ? "Registrando a nota…" : "Consultando a nota na SEFAZ…"}</p>
               </div>
-            ) : modo === "camera" ? (
-              !falha ? <LeitorQrCode key={leitura} onLido={(texto) => importar(texto)} /> : null
+            ) : chaveDoCupom ? (
+              <div className="flex flex-col gap-2">
+                <Alert tone="info">
+                  Este é um cupom do caixa, e o QR Code dele traz os itens, o total e a forma de pagamento. Pelo código de barras a
+                  compra entra só com a chave, e você informa o valor depois.
+                </Alert>
+                <Button onClick={() => trocarModo("qrcode")}>Ler o QR Code</Button>
+                <Button
+                  variant="ghost"
+                  onClick={() => {
+                    setChaveDoCupom(null);
+                    importar(chaveDoCupom);
+                  }}
+                >
+                  Continuar só com a chave
+                </Button>
+              </div>
+            ) : modo !== "chave" ? (
+              !falha ? <LeitorDeCodigo key={leitura} modo={modo} onLido={aoLer} /> : null
             ) : (
               <form
                 className="flex flex-col gap-3"
